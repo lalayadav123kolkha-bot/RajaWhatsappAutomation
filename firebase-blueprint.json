@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated to the authenticated owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "User email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name shown in the dashboard."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "ScheduledMessage": {
+      "title": "ScheduledMessage",
+      "description": "Single-recipient scheduled WhatsApp text message (strictly no bulk lists).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID."
+        },
+        "recipientPhone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 16,
+          "pattern": "^\\+?[0-9]{7,15}$",
+          "description": "Single E.164 WhatsApp phone number."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "description": "Text message content."
+        },
+        "scheduledForIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "ISO 8601 UTC timestamp for when the message is due."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "sent", "failed", "cancelled"],
+          "description": "Current delivery status."
+        },
+        "lastError": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Optional failure reason if delivery failed."
+        },
+        "sentAtIso": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional ISO 8601 timestamp when the message was sent."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "recipientPhone", "message", "scheduledForIso", "status", "createdAt", "updatedAt"]
+    },
+    "AutoReplyRule": {
+      "title": "AutoReplyRule",
+      "description": "Keyword-triggered WhatsApp auto-reply rule.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID."
+        },
+        "keyword": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Trigger keyword or phrase."
+        },
+        "matchType": {
+          "type": "string",
+          "enum": ["exact", "contains"],
+          "description": "Whether incoming text must match exactly or contain the keyword."
+        },
+        "replyMessage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "description": "Automated reply message body."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the rule is active."
+        },
+        "triggerCount": {
+          "type": "number",
+          "description": "Number of times this rule has replied."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "keyword", "matchType", "replyMessage", "enabled", "triggerCount", "createdAt", "updatedAt"]
+    },
+    "AutoForwardRule": {
+      "title": "AutoForwardRule",
+      "description": "Forwards incoming messages from one source JID to one target JID.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID."
+        },
+        "sourceJid": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 100,
+          "pattern": "^[0-9a-zA-Z._\\-]+@(s\\.whatsapp\\.net|g\\.us)$",
+          "description": "Source phone or group JID."
+        },
+        "sourceLabel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Friendly label for the source chat."
+        },
+        "targetJid": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 100,
+          "pattern": "^[0-9a-zA-Z._\\-]+@(s\\.whatsapp\\.net|g\\.us)$",
+          "description": "Target phone or group JID."
+        },
+        "targetLabel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Friendly label for the target chat."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether forwarding is active."
+        },
+        "forwardCount": {
+          "type": "number",
+          "description": "Number of messages forwarded by this rule."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "sourceJid", "sourceLabel", "targetJid", "targetLabel", "enabled", "forwardCount", "createdAt", "updatedAt"]
+    },
+    "WhatsAppSessionState": {
+      "title": "WhatsAppSessionState",
+      "description": "Non-secret WhatsApp connection metadata synchronized for the owner dashboard.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["disconnected", "connecting", "connected"],
+          "description": "Current connection state."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Linked phone number without secrets."
+        },
+        "pairingCode": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Current 8-digit pairing code while connecting."
+        },
+        "messagesThisMinute": {
+          "type": "number",
+          "description": "Current rate-limit window counter."
+        },
+        "lastConnectedAtIso": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Last successful connection timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "status", "phoneNumber", "pairingCode", "messagesThisMinute", "lastConnectedAtIso", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile document."
+    },
+    "/users/{userId}/scheduledMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ScheduledMessage" },
+      "description": "Single-recipient scheduled messages owned by the user."
+    },
+    "/users/{userId}/autoReplies/{ruleId}": {
+      "schema": { "$ref": "#/entities/AutoReplyRule" },
+      "description": "Keyword auto-reply rules owned by the user."
+    },
+    "/users/{userId}/autoForwards/{ruleId}": {
+      "schema": { "$ref": "#/entities/AutoForwardRule" },
+      "description": "Auto-forward rules owned by the user."
+    },
+    "/users/{userId}/whatsappSession/{docId}": {
+      "schema": { "$ref": "#/entities/WhatsAppSessionState" },
+      "description": "Non-secret WhatsApp connection metadata owned by the user."
+    }
+  }
+}

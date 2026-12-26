@@ -1,0 +1,259 @@
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import { z } from 'zod';
+import { createServer as createViteServer } from 'vite';
+import { baileysManager } from './server/baileysManager.ts';
+import { requireFirebaseAuth, type AuthenticatedRequest } from './server/firebaseConfig.ts';
+import { VALIDATION_LIMITS, VALIDATION_PATTERNS } from './src/shared/validation.ts';
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((item) => item.trim())
+  .filter(Boolean);
+
+const pairSchema = z.object({
+  phoneNumber: z
+    .string()
+    .trim()
+    .min(VALIDATION_LIMITS.PHONE_MIN)
+    .max(24)
+    .regex(/^\+?[0-9\s\-()]{7,24}$/),
+});
+
+const scheduledMessageSchema = z.object({
+  id: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
+  ownerId: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
+  recipientPhone: z
+    .string()
+    .min(VALIDATION_LIMITS.PHONE_MIN)
+    .max(VALIDATION_LIMITS.PHONE_MAX)
+    .regex(VALIDATION_PATTERNS.PHONE_E164),
+  message: z.string().min(VALIDATION_LIMITS.MESSAGE_MIN).max(VALIDATION_LIMITS.MESSAGE_MAX),
+  scheduledForIso: z.string().min(10).max(VALIDATION_LIMITS.ISO_MAX),
+  status: z.enum(['pending', 'sent', 'failed', 'cancelled']),
+});
+
+const autoReplySchema = z.object({
+  id: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
+  ownerId: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
+  keyword: z.string().min(VALIDATION_LIMITS.KEYWORD_MIN).max(VALIDATION_LIMITS.KEYWORD_MAX),
+  matchType: z.enum(['exact', 'contains']),
+  replyMessage: z.string().min(VALIDATION_LIMITS.MESSAGE_MIN).max(VALIDATION_LIMITS.MESSAGE_MAX),
+  enabled: z.boolean(),
+  triggerCount: z.number().min(0).max(1_000_000),
+});
+
+const autoForwardSchema = z.object({
+  id: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
+  ownerId: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
+  sourceJid: z
+    .string()
+    .min(VALIDATION_LIMITS.JID_MIN)
+    .max(VALIDATION_LIMITS.JID_MAX)
+    .regex(VALIDATION_PATTERNS.WHATSAPP_JID),
+  sourceLabel: z.string().max(VALIDATION_LIMITS.LABEL_MAX),
+  targetJid: z
+    .string()
+    .min(VALIDATION_LIMITS.JID_MIN)
+    .max(VALIDATION_LIMITS.JID_MAX)
+    .regex(VALIDATION_PATTERNS.WHATSAPP_JID),
+  targetLabel: z.string().max(VALIDATION_LIMITS.LABEL_MAX),
+  enabled: z.boolean(),
+  forwardCount: z.number().min(0).max(1_000_000),
+});
+
+const syncSchema = z.object({
+  scheduledMessages: z.array(scheduledMessageSchema).max(100),
+  autoReplies: z.array(autoReplySchema).max(100),
+  autoForwards: z.array(autoForwardSchema).max(100),
+});
+
+const ackSchema = z.object({
+  outcomeIds: z.array(z.string().max(VALIDATION_LIMITS.ID_MAX)).max(100).optional(),
+  replyIds: z.array(z.string().max(VALIDATION_LIMITS.ID_MAX)).max(100).optional(),
+  forwardIds: z.array(z.string().max(VALIDATION_LIMITS.ID_MAX)).max(100).optional(),
+});
+
+const testMessageSchema = z.object({
+  recipientPhone: z
+    .string()
+    .trim()
+    .min(VALIDATION_LIMITS.PHONE_MIN)
+    .max(24)
+    .regex(/^\+?[0-9\s\-()]{7,24}$/),
+  message: z.string().trim().min(1).max(VALIDATION_LIMITS.MESSAGE_MAX),
+});
+
+async function bootstrap(): Promise<void> {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '128kb' }));
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  // Render & UptimeRobot 24/7 keep-alive health check
+  app.get('/health', (_req: Request, res: Response) => {
+    res.status(200).json({
+      ok: true,
+      service: 'relaydesk',
+      uptimeSeconds: Math.floor(process.uptime()),
+      activeSessions: baileysManager.getActiveSessionCount(),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Protected WhatsApp session status & pending Firestore sync deltas
+  app.get('/api/whatsapp/status', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.user!.uid;
+    res.json(baileysManager.getStatusPayload(uid));
+  });
+
+  // Generate 8-digit pairing code (no QR scan required)
+  app.post('/api/whatsapp/pair', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = pairSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter a valid WhatsApp number with country code (e.g. +15551234567).' });
+      return;
+    }
+
+    try {
+      const result = await baileysManager.requestPairingCode(req.user!.uid, parsed.data.phoneNumber);
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to generate pairing code right now.',
+      });
+    }
+  });
+
+  // Disconnect & delete stored WhatsApp session
+  app.post('/api/whatsapp/disconnect', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const snapshot = await baileysManager.disconnectAndDeleteSession(req.user!.uid);
+      res.json({ session: snapshot });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to disconnect session.',
+      });
+    }
+  });
+
+  // Sync user's Firestore automation rules & single-recipient scheduled jobs into live engine
+  app.post('/api/automation/sync', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+    const parsed = syncSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid automation payload.' });
+      return;
+    }
+
+    const uid = req.user!.uid;
+    // Enforce strict tenant isolation: never accept rules owned by another UID
+    const scheduledMessages = parsed.data.scheduledMessages.filter((item) => item.ownerId === uid);
+    const autoReplies = parsed.data.autoReplies.filter((item) => item.ownerId === uid);
+    const autoForwards = parsed.data.autoForwards.filter((item) => item.ownerId === uid);
+
+    baileysManager.syncUserAutomation(uid, {
+      scheduledMessages,
+      autoReplies,
+      autoForwards,
+    });
+
+    res.json({ ok: true });
+  });
+
+  // Acknowledge delivery outcomes & rule counter deltas persisted to Firestore
+  app.post('/api/automation/ack', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+    const parsed = ackSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid acknowledgement payload.' });
+      return;
+    }
+    baileysManager.acknowledgeSync(req.user!.uid, parsed.data);
+    res.json({ ok: true });
+  });
+
+  // Send a single direct message immediately (still subject to rate limit & composing delay)
+  app.post('/api/automation/test-message', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = testMessageSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a single phone number and message text.' });
+      return;
+    }
+
+    try {
+      await baileysManager.sendSingleTestMessage(
+        req.user!.uid,
+        parsed.data.recipientPhone,
+        parsed.data.message,
+      );
+      res.json({ ok: true, session: baileysManager.getSnapshot(req.user!.uid) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to send message.';
+      const status = msg.includes('rate limit') ? 429 : 400;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Reject unknown API endpoints cleanly
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint not found.' });
+  });
+
+  if (!IS_PRODUCTION) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req: Request, res: Response) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  }
+
+  baileysManager.startScheduler();
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`RelayDesk server listening on port ${PORT}`);
+  });
+
+  server.on('error', (err) => {
+    console.error('Server failed to start:', err.message);
+    process.exit(1);
+  });
+
+  const shutdown = () => {
+    baileysManager.stopAll();
+    server.close(() => process.exit(0));
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+void bootstrap();

@@ -1,0 +1,223 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isOwner(userId) && isEmailVerified();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPhone(phone) {
+      return phone is string && phone.size() >= 7 && phone.size() <= 16 && phone.matches('^\\+?[0-9]{7,15}$');
+    }
+
+    function isValidJid(jid) {
+      return jid is string && jid.size() >= 5 && jid.size() <= 100 && jid.matches('^[0-9a-zA-Z._\\-]+@(s\\.whatsapp\\.net|g\\.us)$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduledMessage(data, userId) {
+      return data.keys().hasAll(['ownerId', 'recipientPhone', 'message', 'scheduledForIso', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'recipientPhone', 'message', 'scheduledForIso', 'status', 'lastError', 'sentAtIso', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && isValidPhone(data.recipientPhone)
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 1500
+        && data.scheduledForIso is string && data.scheduledForIso.size() >= 10 && data.scheduledForIso.size() <= 40
+        && data.status in ['pending', 'sent', 'failed', 'cancelled']
+        && (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 400))
+        && (!('sentAtIso' in data) || (data.sentAtIso is string && data.sentAtIso.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAutoReply(data, userId) {
+      return data.keys().hasAll(['ownerId', 'keyword', 'matchType', 'replyMessage', 'enabled', 'triggerCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'keyword', 'matchType', 'replyMessage', 'enabled', 'triggerCount', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.keyword is string && data.keyword.size() >= 1 && data.keyword.size() <= 120
+        && data.matchType in ['exact', 'contains']
+        && data.replyMessage is string && data.replyMessage.size() >= 1 && data.replyMessage.size() <= 1500
+        && data.enabled is bool
+        && data.triggerCount is number && data.triggerCount >= 0 && data.triggerCount <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAutoForward(data, userId) {
+      return data.keys().hasAll(['ownerId', 'sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'enabled', 'forwardCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'enabled', 'forwardCount', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && isValidJid(data.sourceJid)
+        && data.sourceLabel is string && data.sourceLabel.size() <= 80
+        && isValidJid(data.targetJid)
+        && data.targetLabel is string && data.targetLabel.size() <= 80
+        && data.enabled is bool
+        && data.forwardCount is number && data.forwardCount >= 0 && data.forwardCount <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSessionState(data, userId) {
+      return data.keys().hasAll(['ownerId', 'status', 'phoneNumber', 'pairingCode', 'messagesThisMinute', 'lastConnectedAtIso', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'status', 'phoneNumber', 'pairingCode', 'messagesThisMinute', 'lastConnectedAtIso', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.status in ['disconnected', 'connecting', 'connected']
+        && data.phoneNumber is string && data.phoneNumber.size() <= 20
+        && data.pairingCode is string && data.pairingCode.size() <= 16
+        && data.messagesThisMinute is number && data.messagesThisMinute >= 0 && data.messagesThisMinute <= 50
+        && data.lastConnectedAtIso is string && data.lastConnectedAtIso.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    // Private user profiles (PII strictly isolated to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // Single-recipient scheduled messages
+      match /scheduledMessages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(messageId)
+          && isValidScheduledMessage(incoming(), userId)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(messageId)
+          && isValidScheduledMessage(incoming(), userId)
+          && existing().status == 'pending'
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().status in ['sent', 'failed', 'cancelled']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastError', 'sentAtIso', 'updatedAt']))
+            || (incoming().status == 'pending'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['recipientPhone', 'message', 'scheduledForIso', 'updatedAt']))
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(messageId);
+      }
+
+      // Keyword auto-reply rules
+      match /autoReplies/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(ruleId)
+          && isValidAutoReply(incoming(), userId)
+          && incoming().triggerCount == 0
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(ruleId)
+          && isValidAutoReply(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['keyword', 'matchType', 'replyMessage', 'enabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['triggerCount', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(ruleId);
+      }
+
+      // Auto-forward rules
+      match /autoForwards/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(ruleId)
+          && isValidAutoForward(incoming(), userId)
+          && incoming().forwardCount == 0
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(ruleId)
+          && isValidAutoForward(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'enabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['forwardCount', 'updatedAt'])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(ruleId);
+      }
+
+      // Non-secret WhatsApp session metadata
+      match /whatsappSession/{docId} {
+        allow get: if isOwner(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(docId)
+          && isValidSessionState(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(docId)
+          && isValidSessionState(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'phoneNumber', 'pairingCode', 'messagesThisMinute', 'lastConnectedAtIso', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(docId);
+      }
+    }
+  }
+}

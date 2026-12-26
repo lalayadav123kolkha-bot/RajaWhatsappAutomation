@@ -1,0 +1,936 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Boom } from '@hapi/boom';
+import pino from 'pino';
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
+  jidNormalizedUser,
+  useMultiFileAuthState,
+  type proto,
+  type WASocket,
+} from '@whiskeysockets/baileys';
+import {
+  formatPairingCode,
+  normalizeJid,
+  normalizePhoneDigits,
+  VALIDATION_LIMITS,
+  VALIDATION_PATTERNS,
+  type AutoForwardRuleRecord,
+  type AutoReplyRuleRecord,
+  type ConnectionStatus,
+  type ScheduledMessageRecord,
+  type SessionSnapshot,
+} from '../src/shared/validation.ts';
+
+const SESSIONS_ROOT = path.resolve(
+  process.cwd(),
+  process.env.BAILEYS_SESSIONS_DIR || 'sessions',
+);
+
+const RATE_LIMIT_PER_MINUTE = Math.max(
+  1,
+  Math.min(10, Number(process.env.RATE_LIMIT_PER_MINUTE) || VALIDATION_LIMITS.RATE_LIMIT_PER_MINUTE),
+);
+
+const TYPING_DELAY_MIN_MS = Math.max(
+  500,
+  Number(process.env.TYPING_DELAY_MIN_MS) || 2000,
+);
+const TYPING_DELAY_MAX_MS = Math.max(
+  TYPING_DELAY_MIN_MS,
+  Number(process.env.TYPING_DELAY_MAX_MS) || 4000,
+);
+
+const silentLogger = pino({ level: 'silent' });
+
+export interface SchedulerOutcome {
+  id: string;
+  status: 'sent' | 'failed';
+  lastError?: string;
+  sentAtIso?: string;
+}
+
+export interface ActivityEvent {
+  id: string;
+  kind: 'scheduled' | 'auto_reply' | 'auto_forward' | 'session' | 'rate_limit';
+  summary: string;
+  timestampIso: string;
+}
+
+interface UserRuntimeState {
+  uid: string;
+  sock: WASocket | null;
+  socketGen: number;
+  reconnectTimer: NodeJS.Timeout | null;
+  status: ConnectionStatus;
+  phoneNumber: string;
+  pairingCode: string;
+  lastConnectedAtIso: string;
+  lastError: string;
+  reconnectAttempts: number;
+  isDisconnecting: boolean;
+  isFinalizingLink: boolean;
+  sendTimestamps: number[];
+  seenMessageIds: Set<string>;
+  scheduledMessages: ScheduledMessageRecord[];
+  processingJobIds: Set<string>;
+  autoReplies: AutoReplyRuleRecord[];
+  autoForwards: AutoForwardRuleRecord[];
+  pendingOutcomes: Map<string, SchedulerOutcome>;
+  replyDeltas: Map<string, number>;
+  forwardDeltas: Map<string, number>;
+  recentEvents: ActivityEvent[];
+  cachedVersion?: [number, number, number];
+  cachedVersionAt?: number;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function randomTypingDelayMs(): number {
+  const span = TYPING_DELAY_MAX_MS - TYPING_DELAY_MIN_MS;
+  return TYPING_DELAY_MIN_MS + Math.floor(Math.random() * (span + 1));
+}
+
+function extractMessageText(message?: proto.IMessage | null): string {
+  if (!message) return '';
+  if (typeof message.conversation === 'string') return message.conversation;
+  if (message.extendedTextMessage?.text) return message.extendedTextMessage.text;
+  if (message.imageMessage?.caption) return message.imageMessage.caption;
+  if (message.videoMessage?.caption) return message.videoMessage.caption;
+  if (message.documentMessage?.caption) return message.documentMessage.caption;
+  if (message.buttonsResponseMessage?.selectedDisplayText) {
+    return message.buttonsResponseMessage.selectedDisplayText;
+  }
+  if (message.listResponseMessage?.title) {
+    return message.listResponseMessage.title;
+  }
+  return '';
+}
+
+function resolveUserSessionDir(uid: string): string {
+  if (!VALIDATION_PATTERNS.SAFE_ID.test(uid)) {
+    throw new Error('Invalid user identifier.');
+  }
+  if (!fs.existsSync(SESSIONS_ROOT)) {
+    fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
+  }
+  const resolved = path.resolve(SESSIONS_ROOT, uid);
+  if (!resolved.startsWith(SESSIONS_ROOT + path.sep)) {
+    throw new Error('Invalid session path.');
+  }
+  return resolved;
+}
+
+function formatDisconnectReason(statusCode?: number, fallback?: string): string {
+  switch (statusCode) {
+    case DisconnectReason.loggedOut:
+      return 'WhatsApp logged out this device (401). Please generate a new pairing code.';
+    case DisconnectReason.badSession:
+      return 'Corrupted WhatsApp session (500). Session cleared—please request a new code.';
+    case DisconnectReason.timedOut:
+      return 'Connection timed out (408). Enter the pairing code within 60 seconds and try again.';
+    case DisconnectReason.connectionClosed:
+      return 'WhatsApp closed the connection (428). Tap Get Pairing Code to try again.';
+    case DisconnectReason.connectionLost:
+      return 'Connection to WhatsApp was lost (408). Reconnecting...';
+    case DisconnectReason.connectionReplaced:
+      return 'This session was replaced by another connection (440).';
+    case DisconnectReason.multideviceMismatch:
+      return 'Multi-device mismatch (411). Please clear session and re-link.';
+    case DisconnectReason.unavailableService:
+      return 'WhatsApp service is temporarily unavailable (503). Retry in a few seconds.';
+    case DisconnectReason.forbidden:
+      return 'WhatsApp temporarily rejected this link request (403). Wait 1-2 minutes and try again.';
+    default:
+      return fallback
+        ? `WhatsApp connection closed${statusCode ? ` (${statusCode})` : ''}: ${fallback}`
+        : `WhatsApp connection closed${statusCode ? ` (${statusCode})` : ''}. Request a new pairing code.`;
+  }
+}
+
+function createInitialState(uid: string): UserRuntimeState {
+  return {
+    uid,
+    sock: null,
+    socketGen: 0,
+    reconnectTimer: null,
+    status: 'disconnected',
+    phoneNumber: '',
+    pairingCode: '',
+    lastConnectedAtIso: '',
+    lastError: '',
+    reconnectAttempts: 0,
+    isDisconnecting: false,
+    isFinalizingLink: false,
+    sendTimestamps: [],
+    seenMessageIds: new Set<string>(),
+    scheduledMessages: [],
+    processingJobIds: new Set<string>(),
+    autoReplies: [],
+    autoForwards: [],
+    pendingOutcomes: new Map<string, SchedulerOutcome>(),
+    replyDeltas: new Map<string, number>(),
+    forwardDeltas: new Map<string, number>(),
+    recentEvents: [],
+  };
+}
+
+class BaileysManager {
+  private readonly users = new Map<string, UserRuntimeState>();
+  private schedulerTimer: NodeJS.Timeout | null = null;
+  private isSchedulerRunning = false;
+
+  startScheduler(): void {
+    if (this.schedulerTimer) return;
+    this.schedulerTimer = setInterval(() => {
+      void this.tickScheduler();
+    }, 5000);
+  }
+
+  stopAll(): void {
+    if (this.schedulerTimer) {
+      clearInterval(this.schedulerTimer);
+      this.schedulerTimer = null;
+    }
+    for (const state of this.users.values()) {
+      state.isDisconnecting = true;
+      this.clearReconnectTimer(state);
+      this.teardownSocket(state);
+    }
+  }
+
+  getActiveSessionCount(): number {
+    let count = 0;
+    for (const state of this.users.values()) {
+      if (state.status === 'connected') {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private clearReconnectTimer(state: UserRuntimeState): void {
+    if (state.reconnectTimer) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+    }
+  }
+
+  private teardownSocket(state: UserRuntimeState): void {
+    const oldSock = state.sock;
+    state.sock = null;
+    if (!oldSock) return;
+    try {
+      oldSock.ev.removeAllListeners('connection.update');
+      oldSock.ev.removeAllListeners('creds.update');
+      oldSock.ev.removeAllListeners('messages.upsert');
+      oldSock.end(undefined);
+    } catch {
+      // Ignore teardown errors
+    }
+  }
+
+  private getOrCreateState(uid: string): UserRuntimeState {
+    let state = this.users.get(uid);
+    if (!state) {
+      state = createInitialState(uid);
+      this.users.set(uid, state);
+    }
+    return state;
+  }
+
+  private pushEvent(
+    state: UserRuntimeState,
+    kind: ActivityEvent['kind'],
+    summary: string,
+  ): void {
+    state.recentEvents.unshift({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      kind,
+      summary: summary.slice(0, 180),
+      timestampIso: new Date().toISOString(),
+    });
+    if (state.recentEvents.length > 25) {
+      state.recentEvents.length = 25;
+    }
+  }
+
+  private pruneSendWindow(state: UserRuntimeState): void {
+    const cutoff = Date.now() - 60_000;
+    while (state.sendTimestamps.length > 0 && state.sendTimestamps[0] < cutoff) {
+      state.sendTimestamps.shift();
+    }
+  }
+
+  private canSendAutomatedMessage(state: UserRuntimeState): boolean {
+    this.pruneSendWindow(state);
+    return state.sendTimestamps.length < RATE_LIMIT_PER_MINUTE;
+  }
+
+  private recordAutomatedSend(state: UserRuntimeState): void {
+    this.pruneSendWindow(state);
+    state.sendTimestamps.push(Date.now());
+  }
+
+  private rememberMessageId(state: UserRuntimeState, messageId: string): void {
+    state.seenMessageIds.add(messageId);
+    if (state.seenMessageIds.size > 400) {
+      const oldest = state.seenMessageIds.values().next().value;
+      if (oldest) {
+        state.seenMessageIds.delete(oldest);
+      }
+    }
+  }
+
+  private async getWaVersion(state: UserRuntimeState): Promise<[number, number, number]> {
+    // Refresh cached version every 6 hours so WA Web protocol stays current
+    if (state.cachedVersion && state.cachedVersionAt && Date.now() - state.cachedVersionAt < 6 * 3600_000) {
+      return state.cachedVersion;
+    }
+    try {
+      const { version } = await fetchLatestWaWebVersion();
+      state.cachedVersion = version;
+      state.cachedVersionAt = Date.now();
+      return version;
+    } catch {
+      try {
+        const { version } = await fetchLatestBaileysVersion();
+        state.cachedVersion = version;
+        state.cachedVersionAt = Date.now();
+        return version;
+      } catch {
+        return [2, 3000, 1060825044];
+      }
+    }
+  }
+
+  private async sendWithHumanPresence(
+    state: UserRuntimeState,
+    jid: string,
+    text: string,
+  ): Promise<void> {
+    if (!state.sock || state.status !== 'connected') {
+      throw new Error('WhatsApp is not connected.');
+    }
+
+    if (!this.canSendAutomatedMessage(state)) {
+      this.pushEvent(
+        state,
+        'rate_limit',
+        `Rate limit reached (${RATE_LIMIT_PER_MINUTE}/min). Message held for anti-ban safety.`,
+      );
+      throw new Error(`Anti-ban rate limit reached (${RATE_LIMIT_PER_MINUTE} messages/minute).`);
+    }
+
+    const delayMs = randomTypingDelayMs();
+    try {
+      await state.sock.sendPresenceUpdate('composing', jid);
+    } catch {
+      // Presence updates may fail transiently; continue safely
+    }
+
+    await sleep(delayMs);
+
+    try {
+      await state.sock.sendPresenceUpdate('paused', jid);
+    } catch {
+      // Ignore paused presence failure
+    }
+
+    const sent = await state.sock.sendMessage(jid, { text });
+    if (sent?.key?.id) {
+      this.rememberMessageId(state, sent.key.id);
+    }
+    this.recordAutomatedSend(state);
+  }
+
+  private async createSocket(
+    uid: string,
+    options: { phoneDigits?: string; waitForPairingReady?: boolean } = {},
+  ): Promise<{ sock: WASocket; readyPromise: Promise<void> }> {
+    const state = this.getOrCreateState(uid);
+    this.clearReconnectTimer(state);
+    this.teardownSocket(state);
+
+    const gen = ++state.socketGen;
+    const sessionDir = resolveUserSessionDir(uid);
+    const { state: authState, saveCreds } = await useMultiFileAuthState(sessionDir);
+
+    // Recover automatically from an interrupted half-paired session (registered: true without account keys)
+    if (
+      authState.creds.registered &&
+      !authState.creds.account &&
+      !options.waitForPairingReady &&
+      !state.isFinalizingLink
+    ) {
+      this.wipeSessionDir(uid);
+      state.status = 'disconnected';
+      state.pairingCode = '';
+      state.isFinalizingLink = false;
+      state.lastError =
+        'Previous pairing did not finish cleanly. Please click Get Pairing Code to link again.';
+      this.pushEvent(state, 'session', 'Cleared incomplete WhatsApp pairing credentials.');
+      throw new Error(state.lastError);
+    }
+
+    const version = await this.getWaVersion(state);
+
+    // Another call superseded this socket creation while awaiting version/auth state
+    if (state.socketGen !== gen) {
+      throw new Error('Pairing request superseded by a newer attempt.');
+    }
+
+    state.isDisconnecting = false;
+    state.status = 'connecting';
+    state.lastError = '';
+    if (options.phoneDigits) {
+      state.phoneNumber = `+${options.phoneDigits}`;
+    }
+
+    let resolveReady: (() => void) | null = null;
+    let rejectReady: ((err: Error) => void) | null = null;
+    let readySettled = false;
+
+    const readyPromise = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!readySettled) {
+          readySettled = true;
+          reject(new Error('Timed out connecting to WhatsApp servers. Please retry.'));
+        }
+      }, 20_000);
+
+      resolveReady = () => {
+        clearTimeout(timer);
+        if (!readySettled) {
+          readySettled = true;
+          resolve();
+        }
+      };
+
+      rejectReady = (err: Error) => {
+        clearTimeout(timer);
+        if (!readySettled) {
+          readySettled = true;
+          reject(err);
+        }
+      };
+    });
+
+    const sock = makeWASocket({
+      version,
+      logger: silentLogger,
+      browser: Browsers.macOS('Chrome'),
+      auth: authState,
+      autoConnect: false,
+      reconnect: false,
+      connectTimeoutMs: 30_000,
+      keepAliveIntervalMs: 25_000,
+      markOnlineOnConnect: false,
+      syncFullHistory: false,
+    });
+
+    state.sock = sock;
+
+    let saveQueue = Promise.resolve();
+    const persistCreds = () => {
+      saveQueue = saveQueue
+        .then(() => saveCreds())
+        .catch(() => {
+          // Ignore transient save errors
+        });
+      return saveQueue;
+    };
+
+    sock.ev.on('creds.update', () => {
+      void persistCreds();
+    });
+
+    sock.ev.on('connection.update', (update) => {
+      if (state.socketGen !== gen || state.sock !== sock) return;
+      const { connection, lastDisconnect, qr, isNewLogin } = update;
+
+      // Once Baileys finishes the Noise handshake and emits a QR ref, the socket is ready for requestPairingCode
+      if (qr && resolveReady) {
+        resolveReady();
+      }
+
+      if (isNewLogin) {
+        state.isFinalizingLink = true;
+        state.pairingCode = '';
+        state.status = 'connecting';
+        this.pushEvent(state, 'session', 'Pairing accepted by phone. Finalizing secure connection...');
+        void persistCreds();
+      }
+
+      if (connection === 'open') {
+        resolveReady?.();
+        state.status = 'connected';
+        state.pairingCode = '';
+        state.isFinalizingLink = false;
+        state.reconnectAttempts = 0;
+        state.lastConnectedAtIso = new Date().toISOString();
+        state.lastError = '';
+
+        if (sock.user?.id) {
+          const normalized = jidNormalizedUser(sock.user.id);
+          const numberPart = normalized.split('@')[0]?.split(':')[0];
+          if (numberPart) {
+            state.phoneNumber = `+${numberPart}`;
+          }
+        }
+        console.log(`[Baileys:${uid}] Connected as ${state.phoneNumber || 'linked device'}`);
+        this.pushEvent(state, 'session', `WhatsApp connected (${state.phoneNumber || 'linked device'}).`);
+      } else if (connection === 'close') {
+        const err = lastDisconnect?.error as Boom | undefined;
+        const statusCode = err?.output?.statusCode;
+        const reasonText = err?.message || '';
+        const isRestartRequired = statusCode === DisconnectReason.restartRequired;
+        const isLoggedOut =
+          statusCode === DisconnectReason.loggedOut ||
+          statusCode === DisconnectReason.badSession ||
+          statusCode === DisconnectReason.multideviceMismatch;
+
+        console.log(
+          `[Baileys:${uid}] Connection closed (code=${statusCode ?? 'unknown'}, finalizing=${state.isFinalizingLink}, reason=${reasonText})`,
+        );
+
+        if (state.isDisconnecting) {
+          state.status = 'disconnected';
+          state.pairingCode = '';
+          state.isFinalizingLink = false;
+          state.sock = null;
+          rejectReady?.(new Error('Connection cancelled.'));
+          return;
+        }
+
+        // Standard WhatsApp flow: right after entering the 8-digit pairing code,
+        // WhatsApp sends code 515 (restartRequired) and expects an immediate reconnect.
+        if (isRestartRequired) {
+          state.status = 'connecting';
+          state.isFinalizingLink = true;
+          state.pairingCode = '';
+          this.pushEvent(state, 'session', 'WhatsApp requested quick restart to finish linking...');
+          state.reconnectTimer = setTimeout(() => {
+            if (state.isDisconnecting || state.socketGen !== gen) return;
+            void persistCreds().then(() =>
+              this.createSocket(uid, { phoneDigits: options.phoneDigits }),
+            ).catch((reconnectErr: unknown) => {
+              state.status = 'disconnected';
+              state.isFinalizingLink = false;
+              state.lastError =
+                reconnectErr instanceof Error ? reconnectErr.message : 'Failed to finish linking.';
+            });
+          }, 250);
+          return;
+        }
+
+        if (isLoggedOut) {
+          const msg = formatDisconnectReason(statusCode, reasonText);
+          state.status = 'disconnected';
+          state.pairingCode = '';
+          state.isFinalizingLink = false;
+          state.sock = null;
+          state.lastError = msg;
+          this.wipeSessionDir(uid);
+          this.pushEvent(state, 'session', msg);
+          rejectReady?.(new Error(msg));
+          return;
+        }
+
+        // If a pairing code was already shown and the socket closed before finishing, retry gently
+        if (state.reconnectAttempts < 4) {
+          state.reconnectAttempts += 1;
+          state.status = 'connecting';
+          const delayMs = state.isFinalizingLink ? 600 : 1800 * state.reconnectAttempts;
+          this.pushEvent(
+            state,
+            'session',
+            `Connection interrupted (${statusCode ?? 'network'}). Reconnecting (${state.reconnectAttempts}/4)...`,
+          );
+          state.reconnectTimer = setTimeout(() => {
+            if (state.isDisconnecting || state.socketGen !== gen) return;
+            void persistCreds().then(() =>
+              this.createSocket(uid, {
+                phoneDigits: options.phoneDigits,
+                waitForPairingReady: Boolean(state.pairingCode && !authState.creds.registered),
+              }),
+            ).catch((reconnectErr: unknown) => {
+              state.status = 'disconnected';
+              state.isFinalizingLink = false;
+              state.lastError =
+                reconnectErr instanceof Error ? reconnectErr.message : 'Reconnection failed.';
+            });
+          }, delayMs);
+        } else {
+          const msg = formatDisconnectReason(statusCode, reasonText);
+          state.status = 'disconnected';
+          state.pairingCode = '';
+          state.isFinalizingLink = false;
+          state.sock = null;
+          state.lastError = msg;
+          this.pushEvent(state, 'session', msg);
+          rejectReady?.(new Error(msg));
+        }
+      }
+    });
+
+    sock.ev.on('messages.upsert', ({ messages, type }) => {
+      if (type !== 'notify') return;
+      for (const msg of messages) {
+        void this.handleIncomingMessage(state, msg);
+      }
+    });
+
+    // All listeners are attached; now initiate the WhatsApp WebSocket handshake
+    void sock.connect().catch((connectErr: unknown) => {
+      if (state.socketGen !== gen || state.isDisconnecting) return;
+      const errMsg = connectErr instanceof Error ? connectErr.message : 'Unable to connect to WhatsApp.';
+      rejectReady?.(new Error(errMsg));
+    });
+
+    return { sock, readyPromise };
+  }
+
+  private async handleIncomingMessage(
+    state: UserRuntimeState,
+    msg: proto.IWebMessageInfo,
+  ): Promise<void> {
+    if (!msg.key || msg.key.fromMe) return;
+    const remoteJid = msg.key.remoteJid;
+    const messageId = msg.key.id;
+    if (!remoteJid || !messageId || remoteJid === 'status@broadcast') return;
+    if (state.seenMessageIds.has(messageId)) return;
+    this.rememberMessageId(state, messageId);
+
+    const text = extractMessageText(msg.message).trim();
+    if (!text) return;
+
+    const normalizedRemote = remoteJid.includes('@g.us')
+      ? remoteJid
+      : jidNormalizedUser(remoteJid);
+
+    // 1. Keyword Auto-Reply (first matching active rule)
+    const lowerText = text.toLowerCase();
+    for (const rule of state.autoReplies) {
+      if (!rule.enabled) continue;
+      const needle = rule.keyword.trim().toLowerCase();
+      if (!needle) continue;
+      const matched =
+        rule.matchType === 'exact' ? lowerText === needle : lowerText.includes(needle);
+      if (!matched) continue;
+
+      try {
+        await this.sendWithHumanPresence(state, normalizedRemote, rule.replyMessage);
+        state.replyDeltas.set(rule.id, (state.replyDeltas.get(rule.id) || 0) + 1);
+        this.pushEvent(
+          state,
+          'auto_reply',
+          `Replied to keyword "${rule.keyword.slice(0, 32)}" in ${normalizedRemote.split('@')[0]}.`,
+        );
+      } catch (err) {
+        this.pushEvent(
+          state,
+          'rate_limit',
+          err instanceof Error ? err.message : 'Auto-reply skipped.',
+        );
+      }
+      break;
+    }
+
+    // 2. Auto-Forwarding rules
+    for (const rule of state.autoForwards) {
+      if (!rule.enabled) continue;
+      const source = normalizeJid(rule.sourceJid);
+      const target = normalizeJid(rule.targetJid);
+      if (source === target) continue;
+      if (normalizedRemote !== source) continue;
+
+      const label = rule.sourceLabel?.trim() || source.split('@')[0];
+      const forwardedText = `Forwarded from ${label}:\n${text}`.slice(
+        0,
+        VALIDATION_LIMITS.MESSAGE_MAX,
+      );
+
+      try {
+        await this.sendWithHumanPresence(state, target, forwardedText);
+        state.forwardDeltas.set(rule.id, (state.forwardDeltas.get(rule.id) || 0) + 1);
+        this.pushEvent(
+          state,
+          'auto_forward',
+          `Forwarded message from ${label} to ${rule.targetLabel || target.split('@')[0]}.`,
+        );
+      } catch (err) {
+        this.pushEvent(
+          state,
+          'rate_limit',
+          err instanceof Error ? err.message : 'Auto-forward skipped.',
+        );
+      }
+    }
+  }
+
+  private wipeSessionDir(uid: string): void {
+    try {
+      const sessionDir = resolveUserSessionDir(uid);
+      if (fs.existsSync(sessionDir)) {
+        fs.rmSync(sessionDir, { recursive: true, force: true });
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+
+  async requestPairingCode(
+    uid: string,
+    rawPhoneNumber: string,
+  ): Promise<{ pairingCode: string; formattedCode: string; status: ConnectionStatus }> {
+    const digits = normalizePhoneDigits(rawPhoneNumber);
+    if (digits.length < 7 || digits.length > 15) {
+      throw new Error('Enter a valid WhatsApp phone number including country code (7-15 digits).');
+    }
+
+    const state = this.getOrCreateState(uid);
+    this.clearReconnectTimer(state);
+    this.teardownSocket(state);
+
+    // Wipe previous unlinked or half-paired session so pairing starts cleanly every time
+    this.wipeSessionDir(uid);
+    state.pairingCode = '';
+    state.isFinalizingLink = false;
+    state.reconnectAttempts = 0;
+
+    const { sock, readyPromise } = await this.createSocket(uid, {
+      phoneDigits: digits,
+      waitForPairingReady: true,
+    });
+
+    // Wait for Baileys Noise handshake to finish and settle briefly before requesting the pairing code
+    await readyPromise;
+    await sleep(1500);
+
+    if (sock.authState.creds.registered) {
+      state.status = 'connected';
+      return { pairingCode: '', formattedCode: '', status: 'connected' };
+    }
+
+    try {
+      const rawCode = await sock.requestPairingCode(digits);
+      const formatted = formatPairingCode(rawCode);
+      state.pairingCode = rawCode;
+      state.phoneNumber = `+${digits}`;
+      state.status = 'connecting';
+      state.lastError = '';
+      console.log(`[Baileys:${uid}] Issued pairing code for +${digits}`);
+      this.pushEvent(state, 'session', `Generated 8-digit pairing code for +${digits}. Enter within 60 seconds.`);
+      return {
+        pairingCode: rawCode,
+        formattedCode: formatted,
+        status: state.status,
+      };
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      const friendly = rawMsg.includes('rate-overlimit')
+        ? 'WhatsApp rate-limited pairing code requests for this number. Wait 5–10 minutes and retry.'
+        : rawMsg.includes('bad-request')
+          ? 'WhatsApp rejected the phone number format. Use digits with country code (e.g. +919876543210).'
+          : rawMsg || 'Could not request pairing code from WhatsApp. Check the phone number and retry.';
+      state.status = 'disconnected';
+      state.pairingCode = '';
+      state.isFinalizingLink = false;
+      state.lastError = friendly;
+      this.pushEvent(state, 'session', friendly);
+      throw new Error(friendly);
+    }
+  }
+
+  async disconnectAndDeleteSession(uid: string): Promise<SessionSnapshot> {
+    const state = this.getOrCreateState(uid);
+    state.isDisconnecting = true;
+    state.socketGen += 1;
+    this.clearReconnectTimer(state);
+    const sock = state.sock;
+    state.sock = null;
+
+    if (sock) {
+      try {
+        sock.ev.removeAllListeners('connection.update');
+        sock.ev.removeAllListeners('creds.update');
+        sock.ev.removeAllListeners('messages.upsert');
+        await sock.logout();
+      } catch {
+        // Ignore logout errors if socket already closed
+      }
+      try {
+        sock.end(undefined);
+      } catch {
+        // Ignore teardown errors
+      }
+    }
+
+    this.wipeSessionDir(uid);
+    state.status = 'disconnected';
+    state.phoneNumber = '';
+    state.pairingCode = '';
+    state.lastConnectedAtIso = '';
+    state.lastError = '';
+    state.reconnectAttempts = 0;
+    state.isFinalizingLink = false;
+    state.scheduledMessages = [];
+    state.processingJobIds.clear();
+    state.autoReplies = [];
+    state.autoForwards = [];
+    state.seenMessageIds.clear();
+    state.isDisconnecting = false;
+    this.pushEvent(state, 'session', 'Disconnected and deleted WhatsApp session data.');
+
+    return this.getSnapshot(uid);
+  }
+
+  syncUserAutomation(
+    uid: string,
+    payload: {
+      scheduledMessages: ScheduledMessageRecord[];
+      autoReplies: AutoReplyRuleRecord[];
+      autoForwards: AutoForwardRuleRecord[];
+    },
+  ): void {
+    const state = this.getOrCreateState(uid);
+    state.scheduledMessages = payload.scheduledMessages.filter((item) => item.status === 'pending');
+    state.autoReplies = payload.autoReplies;
+    state.autoForwards = payload.autoForwards;
+  }
+
+  acknowledgeSync(
+    uid: string,
+    ack: {
+      outcomeIds?: string[];
+      replyIds?: string[];
+      forwardIds?: string[];
+    },
+  ): void {
+    const state = this.getOrCreateState(uid);
+    for (const id of ack.outcomeIds || []) {
+      state.pendingOutcomes.delete(id);
+      state.processingJobIds.delete(id);
+    }
+    for (const id of ack.replyIds || []) {
+      state.replyDeltas.delete(id);
+    }
+    for (const id of ack.forwardIds || []) {
+      state.forwardDeltas.delete(id);
+    }
+  }
+
+  async sendSingleTestMessage(
+    uid: string,
+    recipientPhone: string,
+    message: string,
+  ): Promise<void> {
+    const state = this.getOrCreateState(uid);
+    const digits = normalizePhoneDigits(recipientPhone);
+    if (digits.length < 7 || digits.length > 15) {
+      throw new Error('Provide a valid recipient phone number with country code.');
+    }
+    const jid = `${digits}@s.whatsapp.net`;
+    await this.sendWithHumanPresence(state, jid, message);
+    this.pushEvent(state, 'scheduled', `Sent direct message to +${digits}.`);
+  }
+
+  getSnapshot(uid: string): SessionSnapshot {
+    const state = this.getOrCreateState(uid);
+    this.pruneSendWindow(state);
+    return {
+      status: state.status,
+      phoneNumber: state.phoneNumber,
+      pairingCode: state.pairingCode ? formatPairingCode(state.pairingCode) : '',
+      messagesThisMinute: state.sendTimestamps.length,
+      rateLimitPerMinute: RATE_LIMIT_PER_MINUTE,
+      lastConnectedAtIso: state.lastConnectedAtIso,
+      lastError: state.lastError,
+    };
+  }
+
+  getStatusPayload(uid: string): {
+    session: SessionSnapshot;
+    schedulerOutcomes: SchedulerOutcome[];
+    replyDeltas: Array<{ id: string; count: number }>;
+    forwardDeltas: Array<{ id: string; count: number }>;
+    recentEvents: ActivityEvent[];
+  } {
+    const state = this.getOrCreateState(uid);
+    return {
+      session: this.getSnapshot(uid),
+      schedulerOutcomes: Array.from(state.pendingOutcomes.values()),
+      replyDeltas: Array.from(state.replyDeltas.entries()).map(([id, count]) => ({ id, count })),
+      forwardDeltas: Array.from(state.forwardDeltas.entries()).map(([id, count]) => ({ id, count })),
+      recentEvents: state.recentEvents.slice(0, 12),
+    };
+  }
+
+  private async tickScheduler(): Promise<void> {
+    if (this.isSchedulerRunning) return;
+    this.isSchedulerRunning = true;
+    try {
+      const now = Date.now();
+      for (const state of this.users.values()) {
+        if (state.status !== 'connected' || !state.sock) continue;
+
+        for (const job of state.scheduledMessages) {
+          if (job.status !== 'pending') continue;
+          if (state.processingJobIds.has(job.id) || state.pendingOutcomes.has(job.id)) continue;
+
+          const dueTime = Date.parse(job.scheduledForIso);
+          if (Number.isNaN(dueTime) || dueTime > now) continue;
+
+          if (!this.canSendAutomatedMessage(state)) {
+            this.pushEvent(
+              state,
+              'rate_limit',
+              `Scheduled message to ${job.recipientPhone} queued until rate window resets.`,
+            );
+            break;
+          }
+
+          state.processingJobIds.add(job.id);
+          const digits = normalizePhoneDigits(job.recipientPhone);
+          const jid = `${digits}@s.whatsapp.net`;
+
+          try {
+            await this.sendWithHumanPresence(state, jid, job.message);
+            const sentAtIso = new Date().toISOString();
+            state.pendingOutcomes.set(job.id, {
+              id: job.id,
+              status: 'sent',
+              sentAtIso,
+            });
+            job.status = 'sent';
+            this.pushEvent(state, 'scheduled', `Delivered scheduled message to ${job.recipientPhone}.`);
+          } catch (err) {
+            const message = err instanceof Error ? err.message : 'Delivery failed.';
+            // Keep pending if temporarily rate limited; otherwise mark failed
+            if (message.includes('rate limit')) {
+              state.processingJobIds.delete(job.id);
+              break;
+            }
+            state.pendingOutcomes.set(job.id, {
+              id: job.id,
+              status: 'failed',
+              lastError: message.slice(0, VALIDATION_LIMITS.ERROR_MAX),
+            });
+            job.status = 'failed';
+            this.pushEvent(state, 'scheduled', `Failed scheduled message to ${job.recipientPhone}: ${message}`);
+          }
+        }
+      }
+    } finally {
+      this.isSchedulerRunning = false;
+    }
+  }
+}
+
+export const baileysManager = new BaileysManager();

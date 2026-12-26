@@ -1,0 +1,6 @@
+{
+  "name": "RelayDesk — WhatsApp Automation",
+  "description": "Multi-user WhatsApp automation dashboard with 8-digit pairing codes, anti-ban single-message scheduling, keyword auto-replies, and rule-based forwarding.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
