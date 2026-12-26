@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowRight, Trash2 } from 'lucide-react';
+import type { Translations } from '../i18n/translations';
 import {
   normalizeJid,
   VALIDATION_LIMITS,
@@ -9,6 +10,7 @@ import {
 
 interface AutoForwardViewProps {
   rules: AutoForwardRuleRecord[];
+  t: Translations;
   onCreate: (input: {
     sourceJid: string;
     sourceLabel: string;
@@ -19,7 +21,7 @@ interface AutoForwardViewProps {
   onDelete: (id: string) => Promise<void>;
 }
 
-export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoForwardViewProps) {
+export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: AutoForwardViewProps) {
   const [sourceInput, setSourceInput] = useState('');
   const [sourceLabel, setSourceLabel] = useState('');
   const [targetInput, setTargetInput] = useState('');
@@ -38,15 +40,15 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
     const targetJid = normalizeJid(targetInput);
 
     if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(sourceJid)) {
-      setError('Enter a valid Source phone number or Group JID (ending in @s.whatsapp.net or @g.us).');
+      setError(t.errInvalidSourceJid);
       return;
     }
     if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(targetJid)) {
-      setError('Enter a valid Target phone number or Group JID (ending in @s.whatsapp.net or @g.us).');
+      setError(t.errInvalidTargetJid);
       return;
     }
     if (sourceJid === targetJid) {
-      setError('Source and Target must be different to prevent forwarding loops.');
+      setError(t.errSameJid);
       return;
     }
 
@@ -62,7 +64,7 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
       setSourceLabel('');
       setTargetInput('');
       setTargetLabel('');
-      setNotice('Auto-forward rule saved and active.');
+      setNotice(t.fwdSaved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save auto-forward rule.');
     } finally {
@@ -95,20 +97,23 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
   }
 
   return (
-    <div className="space-y-8">
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+    <div className="space-y-6">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5">
         <div className="space-y-1">
-          <h2 className="text-lg font-semibold text-slate-900">Create auto-forward rule</h2>
-          <p className="text-sm text-slate-600">
-            Enter plain phone numbers with country code (auto-converted to <span className="font-mono text-xs">@s.whatsapp.net</span>) or full Group JIDs ending in <span className="font-mono text-xs">@g.us</span>.
-          </p>
+          <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
+            {t.fwdHeading}
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400">{t.fwdSub}</p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="fwd-source" className="block text-sm font-medium text-slate-700">
-                Source number or Group JID
+              <label
+                htmlFor="fwd-source"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                {t.sourceJidLabel}
               </label>
               <input
                 id="fwd-source"
@@ -116,14 +121,17 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
                 required
                 value={sourceInput}
                 onChange={(e) => setSourceInput(e.target.value)}
-                placeholder="15551234567 or 1203630...@g.us"
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:border-emerald-700 outline-none"
+                placeholder="919876543210 or 1203630...@g.us"
+                className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="fwd-source-label" className="block text-sm font-medium text-slate-700">
-                Source label (optional)
+              <label
+                htmlFor="fwd-source-label"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                {t.sourceLabelOptional}
               </label>
               <input
                 id="fwd-source-label"
@@ -131,14 +139,17 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
                 maxLength={VALIDATION_LIMITS.LABEL_MAX}
                 value={sourceLabel}
                 onChange={(e) => setSourceLabel(e.target.value)}
-                placeholder="e.g. Support Inbox"
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:border-emerald-700 outline-none"
+                placeholder={t.sourceLabelPlaceholder}
+                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="fwd-target" className="block text-sm font-medium text-slate-700">
-                Target number or Group JID
+              <label
+                htmlFor="fwd-target"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                {t.targetJidLabel}
               </label>
               <input
                 id="fwd-target"
@@ -146,14 +157,17 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
                 required
                 value={targetInput}
                 onChange={(e) => setTargetInput(e.target.value)}
-                placeholder="15559876543 or 1203630...@g.us"
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:border-emerald-700 outline-none"
+                placeholder="919876543211 or 1203630...@g.us"
+                className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="fwd-target-label" className="block text-sm font-medium text-slate-700">
-                Target label (optional)
+              <label
+                htmlFor="fwd-target-label"
+                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                {t.targetLabelOptional}
               </label>
               <input
                 id="fwd-target-label"
@@ -161,8 +175,8 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
                 maxLength={VALIDATION_LIMITS.LABEL_MAX}
                 value={targetLabel}
                 onChange={(e) => setTargetLabel(e.target.value)}
-                placeholder="e.g. Team Ops Group"
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:border-emerald-700 outline-none"
+                placeholder={t.targetLabelPlaceholder}
+                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
               />
             </div>
           </div>
@@ -171,47 +185,54 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
             <button
               type="submit"
               disabled={submitting}
-              className="min-h-[44px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              className="min-h-[44px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
-              {submitting ? 'Saving...' : 'Add Forwarding Rule'}
+              {submitting ? t.savingBtn : t.addFwdBtn}
             </button>
           </div>
         </form>
 
         {error && (
-          <div role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
+          <div
+            role="alert"
+            className="text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 rounded-lg px-3.5 py-2.5"
+          >
             {error}
           </div>
         )}
         {notice && (
-          <div className="text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5">
+          <div className="text-sm text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 rounded-lg px-3.5 py-2.5">
             {notice}
           </div>
         )}
       </section>
 
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="text-base font-semibold text-slate-900">Active forwarding routes</h3>
-          <span className="text-xs text-slate-500 font-mono tabular-nums">{rules.length} total</span>
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
+            {t.fwdRoutesHeading}
+          </h3>
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            {rules.length} {t.totalSuffix}
+          </span>
         </div>
 
         {rules.length === 0 ? (
-          <div className="px-6 py-12 text-center space-y-1">
-            <p className="text-sm font-medium text-slate-900">No auto-forward rules yet</p>
-            <p className="text-sm text-slate-500">
-              Route incoming updates from any contact or group to a single target chat.
+          <div className="px-6 py-10 text-center space-y-1">
+            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+              {t.emptyFwdTitle}
             </p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">{t.emptyFwdDesc}</p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {rules.map((rule) => (
               <div
                 key={rule.id}
-                className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+                className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
               >
                 <div className="space-y-1 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-sm text-slate-900">
+                  <div className="flex flex-wrap items-center gap-2 text-sm text-slate-900 dark:text-slate-100">
                     <span className="font-semibold">
                       {rule.sourceLabel || rule.sourceJid.split('@')[0]}
                     </span>
@@ -220,13 +241,14 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
                       {rule.targetLabel || rule.targetJid.split('@')[0]}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 font-mono break-all">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all">
                     {rule.sourceJid} → {rule.targetJid} ·{' '}
-                    <span className="tabular-nums">{rule.forwardCount}</span> forwarded
+                    <span className="tabular-nums">{rule.forwardCount}</span>{' '}
+                    {t.forwardedSuffix}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-4 shrink-0">
+                <div className="flex items-center gap-3.5 shrink-0">
                   <button
                     type="button"
                     role="switch"
@@ -235,7 +257,7 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
                     disabled={busyId === rule.id}
                     onClick={() => handleToggle(rule)}
                     className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
-                      rule.enabled ? 'bg-emerald-700' : 'bg-slate-300'
+                      rule.enabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
                     }`}
                   >
                     <span
@@ -244,15 +266,15 @@ export function AutoForwardView({ rules, onCreate, onToggle, onDelete }: AutoFor
                       }`}
                     />
                   </button>
-                  <span className="text-xs font-medium text-slate-600 w-7">
-                    {rule.enabled ? 'ON' : 'OFF'}
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400 w-9">
+                    {rule.enabled ? t.onLabel : t.offLabel}
                   </span>
                   <button
                     type="button"
                     disabled={busyId === rule.id}
                     onClick={() => handleDelete(rule.id)}
                     aria-label={`Delete forwarding rule ${rule.sourceJid}`}
-                    className="p-2 text-slate-500 hover:text-red-700 rounded-md transition-colors cursor-pointer"
+                    className="p-2 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded-md transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

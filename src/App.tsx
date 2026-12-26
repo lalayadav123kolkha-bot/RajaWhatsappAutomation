@@ -18,10 +18,8 @@ import {
 import {
   Clock,
   Forward,
-  LogOut,
+  Menu,
   MessageSquare,
-  Server,
-  Smartphone,
 } from 'lucide-react';
 import {
   auth,
@@ -30,13 +28,16 @@ import {
   handleFirestoreError,
   OperationType,
 } from './firebase';
-import { api, type ActivityEvent } from './lib/api';
+import { api } from './lib/api';
+import { useTheme } from './hooks/useTheme';
+import { useLanguage } from './hooks/useLanguage';
 import { AuthScreen } from './components/AuthScreen';
-import { ConnectionView } from './components/ConnectionView';
+import { HelpModal } from './components/HelpModal';
+import { MenuDrawer } from './components/MenuDrawer';
+import { PairingCard } from './components/PairingCard';
 import { SchedulerView } from './components/SchedulerView';
 import { AutoReplyView } from './components/AutoReplyView';
 import { AutoForwardView } from './components/AutoForwardView';
-import { DeployGuideView } from './components/DeployGuideView';
 import {
   VALIDATION_LIMITS,
   type AutoForwardRuleRecord,
@@ -46,15 +47,7 @@ import {
   type SessionSnapshot,
 } from './shared/validation';
 
-type TabKey = 'connection' | 'scheduler' | 'replies' | 'forwarding' | 'deploy';
-
-const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: typeof Smartphone }> = [
-  { key: 'connection', label: 'Connection', icon: Smartphone },
-  { key: 'scheduler', label: 'Scheduler', icon: Clock },
-  { key: 'replies', label: 'Auto-Reply', icon: MessageSquare },
-  { key: 'forwarding', label: 'Forwarding', icon: Forward },
-  { key: 'deploy', label: 'Render Setup', icon: Server },
-];
+type TabKey = 'scheduler' | 'replies' | 'forwarding';
 
 const INITIAL_SESSION: SessionSnapshot = {
   status: 'disconnected',
@@ -66,26 +59,23 @@ const INITIAL_SESSION: SessionSnapshot = {
   lastError: '',
 };
 
-const TAB_TITLES: Record<TabKey, string> = {
-  connection: 'WhatsApp Connection',
-  scheduler: 'Single-Message Scheduler',
-  replies: 'Keyword Auto-Reply',
-  forwarding: 'Auto-Forwarding',
-  deploy: 'Render & Firebase Setup',
-};
-
 export default function App() {
+  const { theme, toggleTheme } = useTheme();
+  const { lang, setLang, toggleLanguage, t } = useLanguage();
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [activeTab, setActiveTab] = useState<TabKey>('connection');
+  const [activeTab, setActiveTab] = useState<TabKey>('scheduler');
 
   const [session, setSession] = useState<SessionSnapshot>(INITIAL_SESSION);
-  const [recentEvents, setRecentEvents] = useState<ActivityEvent[]>([]);
+  const [statusLoaded, setStatusLoaded] = useState(false);
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessageRecord[]>([]);
   const [autoReplies, setAutoReplies] = useState<AutoReplyRuleRecord[]>([]);
   const [autoForwards, setAutoForwards] = useState<AutoForwardRuleRecord[]>([]);
   const [dataError, setDataError] = useState('');
   const [verificationSent, setVerificationSent] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
 
   const isPollingRef = useRef(false);
   const uid = user?.uid ?? '';
@@ -98,17 +88,19 @@ export default function App() {
       setAuthReady(true);
       if (!nextUser) {
         setSession(INITIAL_SESSION);
-        setRecentEvents([]);
+        setStatusLoaded(false);
         setScheduledMessages([]);
         setAutoReplies([]);
         setAutoForwards([]);
         setDataError('');
+        setMenuOpen(false);
+        setHelpOpen(false);
       }
     });
     return unsubscribe;
   }, []);
 
-  // Ensure owner profile document exists (required by parent exists() gate in firestore.rules)
+  // Ensure owner profile document exists (required by firestore.rules parent check)
   useEffect(() => {
     if (!authReady || !user || !emailVerified) return;
     const profileRef = doc(db, 'users', user.uid);
@@ -269,21 +261,19 @@ export default function App() {
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
-        // Non-blocking metadata mirror
         handleFirestoreError(err, OperationType.WRITE, sessionPath);
       }
     },
     [uid, emailVerified],
   );
 
-  // Poll backend for live pairing status, activity log, and Firestore outcome deltas
+  // Poll backend for live pairing status and Firestore outcome deltas
   const refreshSession = useCallback(async () => {
     if (!uid || isPollingRef.current) return;
     isPollingRef.current = true;
     try {
       const payload = await api.getStatus();
       setSession(payload.session);
-      setRecentEvents(payload.recentEvents);
 
       if (emailVerified) {
         const ackOutcomeIds: string[] = [];
@@ -303,7 +293,6 @@ export default function App() {
             await updateDoc(msgRef, updateBody);
             ackOutcomeIds.push(outcome.id);
           } catch {
-            // Already updated or removed
             ackOutcomeIds.push(outcome.id);
           }
         }
@@ -350,6 +339,7 @@ export default function App() {
       // Transient backend poll error ignored
     } finally {
       isPollingRef.current = false;
+      setStatusLoaded(true);
     }
   }, [uid, emailVerified]);
 
@@ -361,6 +351,21 @@ export default function App() {
     }, 4000);
     return () => clearInterval(interval);
   }, [authReady, uid, refreshSession]);
+
+  async function handleDisconnect() {
+    setDisconnecting(true);
+    setDataError('');
+    try {
+      const { session: next } = await api.disconnectSession();
+      setSession(next);
+      await persistSessionState(next);
+      await refreshSession();
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'Failed to disconnect session.');
+    } finally {
+      setDisconnecting(false);
+    }
+  }
 
   // Firestore CRUD handlers
   async function handleCreateScheduled(input: {
@@ -514,203 +519,294 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#f7f8fa] flex items-center justify-center">
-        <div className="text-sm text-slate-500">Loading workspace...</div>
+      <div className="min-h-screen bg-[#f6f7f9] dark:bg-[#0b1120] flex items-center justify-center">
+        <div className="text-sm text-slate-500 dark:text-slate-400">Loading workspace...</div>
       </div>
     );
   }
 
   if (!user) {
-    return <AuthScreen />;
+    return <AuthScreen theme={theme} onToggleTheme={toggleTheme} />;
   }
 
+  const isConnected = session.status === 'connected';
   const pendingCount = scheduledMessages.filter((m) => m.status === 'pending').length;
-  const activeReplyCount = autoReplies.filter((r) => r.enabled).length;
-  const activeForwardCount = autoForwards.filter((f) => f.enabled).length;
+  const totalRepliesTriggered = autoReplies.reduce((sum, r) => sum + r.triggerCount, 0);
+  const totalForwardsCount = autoForwards.reduce((sum, f) => sum + f.forwardCount, 0);
+
+  const navItems: Array<{ key: TabKey; label: string; icon: typeof Clock }> = [
+    { key: 'scheduler', label: t.tabSchedule, icon: Clock },
+    { key: 'replies', label: t.tabAutoReply, icon: MessageSquare },
+    { key: 'forwarding', label: t.tabAutoForward, icon: Forward },
+  ];
+
+  async function handleConnectOtherNumber() {
+    await handleDisconnect();
+    setMenuOpen(false);
+  }
+
+  async function handleDisconnectAndDelete() {
+    await handleDisconnect();
+    setMenuOpen(false);
+  }
 
   return (
-    <div className="min-h-screen bg-[#f7f8fa] text-slate-900 flex">
-      {/* Desktop sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:shrink-0 bg-white border-r border-slate-200 sticky top-0 h-screen">
-        <div className="h-16 px-6 flex items-center border-b border-slate-200">
-          <span className="text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap">
-            RelayDesk
-          </span>
-        </div>
-
-        <nav className="flex-1 p-3 space-y-1" aria-label="Main navigation">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setActiveTab(item.key)}
-                className={`w-full min-h-[42px] px-3 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-3 whitespace-nowrap cursor-pointer ${
-                  active
-                    ? 'bg-emerald-50 text-emerald-800'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="p-4 border-t border-slate-200 space-y-3">
-          <div className="space-y-0.5 min-w-0">
-            <div className="text-xs font-medium text-slate-900 truncate">
-              {user.displayName || 'Account'}
-            </div>
-            <div className="text-xs text-slate-500 truncate">{user.email}</div>
-          </div>
-          <button
-            type="button"
-            onClick={() => void signOut(auth)}
-            className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+    <div className="min-h-screen bg-[#f6f7f9] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 flex flex-col">
+      {/* Ultra-Clean Top Header Bar */}
+      <header className="h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 sticky top-0 z-30">
+        <div className="max-w-4xl h-full mx-auto flex items-center justify-between gap-3">
+          <a
+            href="/"
+            className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
-          </button>
-        </div>
-      </aside>
+            RelayDesk
+          </a>
 
-      {/* Main content shell */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-20">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="lg:hidden text-base font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-              RelayDesk
-            </span>
-            <span className="hidden lg:inline text-sm text-slate-500 whitespace-nowrap">
-              Workspace /
-            </span>
-            <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
-              {TAB_TITLES[activeTab]}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden sm:inline text-xs font-medium text-slate-600 whitespace-nowrap">
-              {session.status === 'connected'
-                ? `Connected · ${session.phoneNumber}`
-                : session.status === 'connecting'
-                  ? 'Connecting...'
-                  : 'Disconnected'}
-            </span>
+          <div className="flex items-center gap-2.5 shrink-0">
+            {/* Quick Language Switcher (EN / हिं) */}
             <button
               type="button"
-              onClick={() => void signOut(auth)}
-              className="lg:hidden min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={toggleLanguage}
+              aria-label={t.language}
+              title={lang === 'en' ? 'Switch to Hindi' : 'Switch to English'}
+              className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Sign Out
+              {t.langToggleShort}
+            </button>
+
+            {/* Small glowing green connected indicator dot */}
+            {isConnected && (
+              <button
+                type="button"
+                onClick={() => setMenuOpen(true)}
+                aria-label={`${t.statusConnected}${session.phoneNumber ? ` ${session.phoneNumber}` : ''}`}
+                title={session.phoneNumber ? `${t.statusConnected} · ${session.phoneNumber}` : t.statusConnected}
+                className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]" />
+              </button>
+            )}
+
+            {/* Slide-Out Menu Bar (Hamburger Drawer) Trigger */}
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label={t.openMenu}
+              title={t.openMenu}
+              className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            >
+              <Menu className="w-4 h-4" />
             </button>
           </div>
-        </header>
+        </div>
+      </header>
 
-        <main className="flex-1 px-4 py-6 sm:px-8 sm:py-8 max-w-5xl w-full mx-auto space-y-6">
-          {/* Mobile segmented tab navigation (non-sticky to stay within 15% mobile chrome cap) */}
-          <nav
-            className="lg:hidden flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto"
-            aria-label="Mobile navigation"
-          >
-            {NAV_ITEMS.map((item) => {
-              const active = activeTab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setActiveTab(item.key)}
-                  className={`min-h-[40px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
-
-          {!emailVerified && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <p className="text-sm text-amber-900 leading-relaxed">
-                Please verify your email address to save scheduled messages and automation rules.
-                {verificationSent && ' Verification link sent—check your inbox.'}
-              </p>
-              <button
-                type="button"
-                onClick={handleResendVerification}
-                className="min-h-[38px] px-4 py-1.5 text-xs font-medium text-amber-950 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Resend Verification Email
-              </button>
-            </div>
-          )}
-
-          {dataError && (
-            <div
-              role="alert"
-              className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700 flex items-center justify-between gap-3"
+      {/* Main Mobile-First Workspace */}
+      <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-6 sm:px-6 sm:py-8 flex flex-col gap-6">
+        {!emailVerified && (
+          <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-sm text-amber-900 dark:text-amber-200 leading-relaxed">
+              {t.verifyEmailNotice}
+              {verificationSent && ` ${t.verificationSent}`}
+            </p>
+            <button
+              type="button"
+              onClick={handleResendVerification}
+              className="min-h-[38px] px-4 py-1.5 text-xs font-medium text-amber-950 dark:text-amber-100 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-slate-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span>{dataError}</span>
-              <button
-                type="button"
-                onClick={() => setDataError('')}
-                className="text-xs font-medium underline shrink-0 cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
+              {t.resendEmail}
+            </button>
+          </div>
+        )}
 
-          {activeTab === 'connection' && (
-            <ConnectionView
+        {dataError && (
+          <div
+            role="alert"
+            className="bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 rounded-xl px-4 py-3 text-sm text-red-700 dark:text-red-300 flex items-center justify-between gap-3"
+          >
+            <span>{dataError}</span>
+            <button
+              type="button"
+              onClick={() => setDataError('')}
+              className="text-xs font-medium underline shrink-0 cursor-pointer"
+            >
+              {t.dismiss}
+            </button>
+          </div>
+        )}
+
+        {!statusLoaded ? (
+          <div className="flex-1 flex items-center justify-center py-16">
+            <p className="text-sm text-slate-500 dark:text-slate-400">{t.checkingSession}</p>
+          </div>
+        ) : !isConnected ? (
+          /* Case A: User is NOT Connected — centered onboarding card, dashboard tabs hidden */
+          <div className="flex-1 flex flex-col items-center justify-center py-6 sm:py-10">
+            <PairingCard
               session={session}
-              recentEvents={recentEvents}
-              pendingCount={pendingCount}
-              activeReplyCount={activeReplyCount}
-              activeForwardCount={activeForwardCount}
+              t={t}
+              onOpenHelp={() => setHelpOpen(true)}
               onSessionRefresh={refreshSession}
               onPersistSessionState={persistSessionState}
             />
-          )}
+          </div>
+        ) : (
+          /* Case B: User is ALREADY Connected — Main Dashboard & Live Stats directly */
+          <>
+            {/* Live Stats Overview */}
+            <section
+              aria-label={t.statStatus}
+              className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
+            >
+              <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col justify-between gap-1.5 min-w-0">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                  {t.statStatus}
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)] shrink-0" />
+                  <span className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                    {t.statActive}
+                  </span>
+                </div>
+                <span className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                  {session.phoneNumber || '—'}
+                </span>
+              </div>
 
-          {activeTab === 'scheduler' && (
-            <SchedulerView
-              messages={scheduledMessages}
-              isConnected={session.status === 'connected'}
-              onCreate={handleCreateScheduled}
-              onCancel={handleCancelScheduled}
-              onDelete={handleDeleteScheduled}
-            />
-          )}
+              <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col justify-between gap-1.5 min-w-0">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                  {t.statScheduled}
+                </span>
+                <span className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
+                  {scheduledMessages.length}
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {pendingCount} {t.statPendingSub}
+                </span>
+              </div>
 
-          {activeTab === 'replies' && (
-            <AutoReplyView
-              rules={autoReplies}
-              onCreate={handleCreateAutoReply}
-              onToggle={handleToggleAutoReply}
-              onDelete={handleDeleteAutoReply}
-            />
-          )}
+              <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col justify-between gap-1.5 min-w-0">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                  {t.statReplies}
+                </span>
+                <span className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
+                  {totalRepliesTriggered}
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {t.statTriggeredSub}
+                </span>
+              </div>
 
-          {activeTab === 'forwarding' && (
-            <AutoForwardView
-              rules={autoForwards}
-              onCreate={handleCreateAutoForward}
-              onToggle={handleToggleAutoForward}
-              onDelete={handleDeleteAutoForward}
-            />
-          )}
+              <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col justify-between gap-1.5 min-w-0">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                  {t.statForwards}
+                </span>
+                <span className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
+                  {totalForwardsCount}
+                </span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {t.statForwardedSub}
+                </span>
+              </div>
+            </section>
 
-          {activeTab === 'deploy' && <DeployGuideView />}
-        </main>
-      </div>
+            {/* Clean 3-tab workspace switcher */}
+            <nav
+              aria-label="Automation workspace tabs"
+              className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl overflow-x-auto"
+            >
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setActiveTab(item.key)}
+                    className={`flex-1 min-h-[42px] px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
+                    {item.key === 'scheduler' && pendingCount > 0 && (
+                      <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        ({pendingCount})
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Active Tab View */}
+            {activeTab === 'scheduler' && (
+              <SchedulerView
+                messages={scheduledMessages}
+                isConnected={isConnected}
+                ownPhoneNumber={session.phoneNumber}
+                t={t}
+                onCreate={handleCreateScheduled}
+                onCancel={handleCancelScheduled}
+                onDelete={handleDeleteScheduled}
+              />
+            )}
+
+            {activeTab === 'replies' && (
+              <AutoReplyView
+                rules={autoReplies}
+                t={t}
+                onCreate={handleCreateAutoReply}
+                onToggle={handleToggleAutoReply}
+                onDelete={handleDeleteAutoReply}
+              />
+            )}
+
+            {activeTab === 'forwarding' && (
+              <AutoForwardView
+                rules={autoForwards}
+                t={t}
+                onCreate={handleCreateAutoForward}
+                onToggle={handleToggleAutoForward}
+                onDelete={handleDeleteAutoForward}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Slide-out Hamburger Menu Drawer */}
+      <MenuDrawer
+        open={menuOpen}
+        session={session}
+        theme={theme}
+        lang={lang}
+        t={t}
+        userEmail={user.email || ''}
+        disconnecting={disconnecting}
+        onClose={() => setMenuOpen(false)}
+        onToggleTheme={toggleTheme}
+        onSelectLanguage={setLang}
+        onOpenHelp={() => {
+          setMenuOpen(false);
+          setHelpOpen(true);
+        }}
+        onConnectOtherNumber={handleConnectOtherNumber}
+        onDisconnectAndDelete={handleDisconnectAndDelete}
+        onLogout={async () => {
+          setMenuOpen(false);
+          await signOut(auth);
+        }}
+      />
+
+      {/* How to Connect Step-by-Step Help Modal */}
+      <HelpModal
+        open={helpOpen}
+        t={t}
+        onClose={() => setHelpOpen(false)}
+      />
     </div>
   );
 }
