@@ -2,6 +2,7 @@ import { auth } from '../firebase';
 import type {
   AutoForwardRuleRecord,
   AutoReplyRuleRecord,
+  AutoReplySettingsRecord,
   ConnectionStatus,
   RecentChatRecord,
   ScheduledMessageRecord,
@@ -75,6 +76,7 @@ export const api = {
     scheduledMessages: ScheduledMessageRecord[];
     autoReplies: AutoReplyRuleRecord[];
     autoForwards: AutoForwardRuleRecord[];
+    autoReplySettings?: AutoReplySettingsRecord;
   }) =>
     authFetch<{ ok: boolean }>('/api/automation/sync', {
       method: 'POST',

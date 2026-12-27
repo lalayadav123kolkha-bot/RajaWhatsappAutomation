@@ -183,6 +183,51 @@ export interface Translations {
   sourceFilledNotice: string;
   targetFilledNotice: string;
   manualFallbackLabel: string;
+
+  // Auto-Reply Audience, Admin-Only React, Cooldown & AI
+  audienceHeading: string;
+  audienceSub: string;
+  modeEveryone: string;
+  modeSelected: string;
+  modeExclude: string;
+  allowGroupsLabel: string;
+  allowGroupsHint: string;
+  allowedListHeading: string;
+  excludedListHeading: string;
+  targetInputPlaceholder: string;
+  targetLabelInputPlaceholder: string;
+  addTargetBtn: string;
+  pickFromRecentHeading: string;
+  pickFromRecentEmpty: string;
+  emptyAllowedList: string;
+  emptyExcludedList: string;
+  addedLabel: string;
+  addLabel: string;
+  adminReactLabel: string;
+  adminReactHint: string;
+  customEmojiLabel: string;
+  cooldownLabel: string;
+  cooldownHint: string;
+  secondsSuffix: string;
+  aiHeading: string;
+  aiSub: string;
+  aiEnableLabel: string;
+  aiApiKeyLabel: string;
+  aiApiKeyPlaceholder: string;
+  aiGetFreeKey: string;
+  aiKeyPrivateNote: string;
+  aiKnowledgeLabel: string;
+  aiKnowledgePlaceholder: string;
+  aiToneLabel: string;
+  toneHinglish: string;
+  toneHindi: string;
+  toneEnglish: string;
+  toneProfessional: string;
+  saveSettingsBtn: string;
+  settingsSavedNotice: string;
+  targetListLimitError: string;
+  invalidTargetJidError: string;
+  aiNeedsFieldsWarning: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -360,6 +405,50 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     sourceFilledNotice: 'Source JID filled from',
     targetFilledNotice: 'Target JID filled from',
     manualFallbackLabel: 'Or enter a phone number / JID manually',
+
+    audienceHeading: 'Audience & Group Targeting',
+    audienceSub: 'Control which contacts and WhatsApp groups receive automated replies.',
+    modeEveryone: 'Everyone',
+    modeSelected: 'Only Selected',
+    modeExclude: 'Everyone Except',
+    allowGroupsLabel: 'Allow Groups',
+    allowGroupsHint: 'Reply inside WhatsApp groups (@g.us) in addition to individual chats.',
+    allowedListHeading: 'Allowed Contacts & Groups',
+    excludedListHeading: 'Excluded Contacts & Groups',
+    targetInputPlaceholder: '+919876543210 or 1203630...@g.us',
+    targetLabelInputPlaceholder: 'Name (optional)',
+    addTargetBtn: 'Add',
+    pickFromRecentHeading: 'Quick-add from Recent Chats',
+    pickFromRecentEmpty: 'Incoming chats and groups will appear here once received.',
+    emptyAllowedList: 'No contacts or groups selected yet—auto-reply is paused until you add one.',
+    emptyExcludedList: 'No contacts or groups excluded yet.',
+    addedLabel: 'Added',
+    addLabel: 'Add',
+    adminReactLabel: 'Auto-React in Admin-Only Groups',
+    adminReactHint: 'Send an emoji reaction when only admins can message in a targeted group.',
+    customEmojiLabel: 'Custom emoji',
+    cooldownLabel: 'Per-chat cooldown',
+    cooldownHint: 'Minimum wait before replying again to the same chat.',
+    secondsSuffix: 'sec',
+    aiHeading: 'AI Smart Auto-Reply',
+    aiSub: 'Fallback responder using your own Gemini API key and info (zero platform cost).',
+    aiEnableLabel: 'Enable AI Auto-Reply',
+    aiApiKeyLabel: 'Your Gemini API Key',
+    aiApiKeyPlaceholder: 'Paste your Gemini API key',
+    aiGetFreeKey: 'Get Free Key',
+    aiKeyPrivateNote: 'Stored privately inside your account only. Used with gemini-2.5-flash when no keyword rule matches.',
+    aiKnowledgeLabel: 'My Information / Business Knowledge Base',
+    aiKnowledgePlaceholder: 'e.g. Shop timings 10 AM – 8 PM (Mon–Sat). Address: Main Market, Jaipur. Call for urgent orders.',
+    aiToneLabel: 'Reply Tone / Language',
+    toneHinglish: 'Hinglish',
+    toneHindi: 'Hindi',
+    toneEnglish: 'English',
+    toneProfessional: 'Polite / Professional',
+    saveSettingsBtn: 'Save Auto-Reply Settings',
+    settingsSavedNotice: 'Auto-reply settings saved.',
+    targetListLimitError: 'You can add up to 50 contacts or groups per list.',
+    invalidTargetJidError: 'Enter a valid phone number or Group JID (@s.whatsapp.net or @g.us).',
+    aiNeedsFieldsWarning: 'Add both your Gemini API key and Knowledge Base text for AI replies to respond.',
   },
   hi: {
     langToggleShort: 'EN',
@@ -535,5 +624,49 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     sourceFilledNotice: 'सोर्स JID सेट किया गया:',
     targetFilledNotice: 'टारगेट JID सेट किया गया:',
     manualFallbackLabel: 'या फ़ोन नंबर / JID मैन्युअल रूप से डालें',
+
+    audienceHeading: 'ऑडियंस और ग्रुप टारगेटिंग',
+    audienceSub: 'तय करें कि किन कॉन्टैक्ट्स और WhatsApp ग्रुप्स को ऑटो-रिप्लाई जाएगा।',
+    modeEveryone: 'सभी चैट्स',
+    modeSelected: 'सिर्फ़ चुने हुए',
+    modeExclude: 'इनको छोड़कर सभी',
+    allowGroupsLabel: 'ग्रुप्स की अनुमति दें',
+    allowGroupsHint: 'पर्सनल चैट के साथ WhatsApp ग्रुप्स (@g.us) में भी रिप्लाई करें।',
+    allowedListHeading: 'अनुमत कॉन्टैक्ट्स और ग्रुप्स',
+    excludedListHeading: 'बहिष्कृत (Excluded) कॉन्टैक्ट्स और ग्रुप्स',
+    targetInputPlaceholder: '+919876543210 या 1203630...@g.us',
+    targetLabelInputPlaceholder: 'नाम (वैकल्पिक)',
+    addTargetBtn: 'जोड़ें',
+    pickFromRecentHeading: 'हाल के चैट्स से तुरंत जोड़ें',
+    pickFromRecentEmpty: 'मैसेज आने या ग्रुप जुड़ने पर वे यहाँ दिखाई देंगे।',
+    emptyAllowedList: 'अभी कोई कॉन्टैक्ट या ग्रुप नहीं चुना गया—कम से कम एक जोड़ें।',
+    emptyExcludedList: 'अभी कोई कॉन्टैक्ट या ग्रुप बाहर नहीं किया गया है।',
+    addedLabel: 'जुड़ा है',
+    addLabel: 'जोड़ें',
+    adminReactLabel: 'एडमिन-ओनली ग्रुप में ऑटो-रिएक्ट',
+    adminReactHint: 'जिस ग्रुप में केवल एडमिन मैसेज भेज सकते हैं, वहाँ चुने हुए इमोजी से रिएक्ट करें।',
+    customEmojiLabel: 'कस्टम इमोजी',
+    cooldownLabel: 'प्रति चैट कूलडाउन',
+    cooldownHint: 'एक ही चैट को दोबारा रिप्लाई करने से पहले का न्यूनतम अंतर।',
+    secondsSuffix: 'सेकंड',
+    aiHeading: 'AI स्मार्ट ऑटो-रिप्लाई',
+    aiSub: 'आपकी खुद की Gemini API Key और जानकारी से स्मार्ट जवाब (शून्य प्लेटफ़ॉर्म लागत)।',
+    aiEnableLabel: 'AI ऑटो-रिप्लाई चालू करें',
+    aiApiKeyLabel: 'आपकी Gemini API Key',
+    aiApiKeyPlaceholder: 'अपनी Gemini API key पेस्ट करें',
+    aiGetFreeKey: 'फ्री की प्राप्त करें',
+    aiKeyPrivateNote: 'यह केवल आपके प्राइवेट अकाउंट में सुरक्षित रहती है। कीवर्ड मैच न होने पर gemini-2.5-flash से जवाब बनता है।',
+    aiKnowledgeLabel: 'मेरी जानकारी / बिज़नेस नॉलेज बेस',
+    aiKnowledgePlaceholder: 'जैसे: दुकान का समय सुबह 10 से रात 8 बजे (सोम–शनि)। पता: मेन मार्केट, जयपुर।',
+    aiToneLabel: 'रिप्लाई टोन / भाषा',
+    toneHinglish: 'Hinglish',
+    toneHindi: 'हिंदी',
+    toneEnglish: 'English',
+    toneProfessional: 'विनम्र / प्रोफेशनल',
+    saveSettingsBtn: 'ऑटो-रिप्लाई सेटिंग्स सेव करें',
+    settingsSavedNotice: 'ऑटो-रिप्लाई सेटिंग्स सेव हो गईं।',
+    targetListLimitError: 'हर लिस्ट में अधिकतम 50 कॉन्टैक्ट्स या ग्रुप्स जोड़े जा सकते हैं।',
+    invalidTargetJidError: 'सही फ़ोन नंबर या Group JID (@s.whatsapp.net या @g.us) डालें।',
+    aiNeedsFieldsWarning: 'AI रिप्लाई चालू करने के लिए API Key और नॉलेज बेस दोनों भरें।',
   },
 };

@@ -21,6 +21,12 @@ export const VALIDATION_LIMITS = {
   ERROR_MAX: 400,
   ISO_MAX: 40,
   RATE_LIMIT_PER_MINUTE: 5,
+  TARGET_LIST_MAX: 50,
+  EMOJI_MAX: 16,
+  API_KEY_MAX: 200,
+  KNOWLEDGE_BASE_MAX: 4000,
+  COOLDOWN_MIN: 0,
+  COOLDOWN_MAX: 300,
 } as const;
 
 export const VALIDATION_PATTERNS = {
@@ -112,4 +118,47 @@ export interface RecentChatRecord {
   lastMessage: string;
   lastMessageAtIso: string;
 }
+
+export type AudienceMode = 'everyone' | 'selected' | 'exclude';
+export type AiReplyTone = 'hinglish' | 'hindi' | 'english' | 'professional';
+
+export const REACTION_EMOJI_PRESETS = ['👍', '❤️', '🙏', '✅', '🔥', '👌'] as const;
+
+export interface TargetEntry {
+  jid: string;
+  label: string;
+}
+
+export interface AutoReplySettingsRecord {
+  ownerId: string;
+  audienceMode: AudienceMode;
+  allowGroups: boolean;
+  allowedList: TargetEntry[];
+  excludedList: TargetEntry[];
+  adminOnlyAutoReact: boolean;
+  reactionEmoji: string;
+  aiEnabled: boolean;
+  aiApiKey: string;
+  aiKnowledgeBase: string;
+  aiTone: AiReplyTone;
+  cooldownSeconds: number;
+}
+
+export function createDefaultAutoReplySettings(ownerId: string): AutoReplySettingsRecord {
+  return {
+    ownerId,
+    audienceMode: 'everyone',
+    allowGroups: false,
+    allowedList: [],
+    excludedList: [],
+    adminOnlyAutoReact: true,
+    reactionEmoji: '👍',
+    aiEnabled: false,
+    aiApiKey: '',
+    aiKnowledgeBase: '',
+    aiTone: 'hinglish',
+    cooldownSeconds: 15,
+  };
+}
+
 

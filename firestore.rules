@@ -106,6 +106,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAutoReplySettings(data, userId) {
+      return data.keys().hasAll(['ownerId', 'audienceMode', 'allowGroups', 'allowedList', 'excludedList', 'adminOnlyAutoReact', 'reactionEmoji', 'aiEnabled', 'aiApiKey', 'aiKnowledgeBase', 'aiTone', 'cooldownSeconds', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'audienceMode', 'allowGroups', 'allowedList', 'excludedList', 'adminOnlyAutoReact', 'reactionEmoji', 'aiEnabled', 'aiApiKey', 'aiKnowledgeBase', 'aiTone', 'cooldownSeconds', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.audienceMode in ['everyone', 'selected', 'exclude']
+        && data.allowGroups is bool
+        && data.allowedList is list && data.allowedList.size() <= 50
+        && data.excludedList is list && data.excludedList.size() <= 50
+        && data.adminOnlyAutoReact is bool
+        && data.reactionEmoji is string && data.reactionEmoji.size() >= 1 && data.reactionEmoji.size() <= 16
+        && data.aiEnabled is bool
+        && data.aiApiKey is string && data.aiApiKey.size() <= 200
+        && data.aiKnowledgeBase is string && data.aiKnowledgeBase.size() <= 4000
+        && data.aiTone in ['hinglish', 'hindi', 'english', 'professional']
+        && data.cooldownSeconds is number && data.cooldownSeconds >= 0 && data.cooldownSeconds <= 300
+        && data.updatedAt is timestamp;
+    }
+
     // Private user profiles (PII strictly isolated to owner)
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -216,6 +234,23 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'phoneNumber', 'pairingCode', 'messagesThisMinute', 'lastConnectedAtIso', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(docId);
+      }
+
+      // Auto-Reply audience filters, admin-only group emoji react, cooldown & BYOK AI settings
+      match /autoReplySettings/{docId} {
+        allow get: if isOwner(userId) && isValidId(docId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(docId)
+          && isValidAutoReplySettings(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(docId)
+          && isValidAutoReplySettings(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time;
         allow delete: if isVerifiedOwner(userId) && isValidId(docId);
       }
     }

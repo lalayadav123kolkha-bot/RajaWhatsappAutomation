@@ -10,6 +10,7 @@ import makeWASocket, {
   type WASocket,
 } from '@whiskeysockets/baileys';
 import {
+  createDefaultAutoReplySettings,
   formatPairingCode,
   normalizeJid,
   normalizePhoneDigits,
@@ -17,11 +18,14 @@ import {
   VALIDATION_PATTERNS,
   type AutoForwardRuleRecord,
   type AutoReplyRuleRecord,
+  type AutoReplySettingsRecord,
   type ConnectionStatus,
   type RecentChatRecord,
   type ScheduledMessageRecord,
   type SessionSnapshot,
+  type TargetEntry,
 } from '../src/shared/validation.ts';
+import { generateAiAutoReply } from './aiReply.ts';
 import {
   deleteSupabaseSession,
   listConnectedSessionUsers,
@@ -78,6 +82,7 @@ interface UserRuntimeState {
   scheduledMessages: ScheduledMessageRecord[];
   processingJobIds: Set<string>;
   autoReplies: AutoReplyRuleRecord[];
+  autoReplySettings: AutoReplySettingsRecord;
   autoForwards: AutoForwardRuleRecord[];
   pendingOutcomes: Map<string, SchedulerOutcome>;
   replyDeltas: Map<string, number>;
@@ -85,6 +90,8 @@ interface UserRuntimeState {
   recentEvents: ActivityEvent[];
   recentChats: Map<string, RecentChatRecord>;
   groupNameCache: Map<string, string>;
+  groupAdminCache: Map<string, { announce: boolean; userIsAdmin: boolean; fetchedAt: number }>;
+  lastReplyByChat: Map<string, number>;
   cachedVersion?: [number, number, number];
   cachedVersionAt?: number;
 }
@@ -141,7 +148,7 @@ function formatDisconnectReason(statusCode?: number, fallback?: string): string 
     case DisconnectReason.connectionLost:
       return 'Connection to WhatsApp was lost (408). Reconnecting...';
     case DisconnectReason.connectionReplaced:
-      return 'This session was replaced by another connection (440).';
+      return 'This WhatsApp session is active on another server or instance (440). Auto-reconnect is paused to avoid disconnect loops—keep only one instance connected or link again here.';
     case DisconnectReason.multideviceMismatch:
       return 'Multi-device mismatch (411). Please clear session and re-link.';
     case DisconnectReason.unavailableService:
@@ -174,6 +181,7 @@ function createInitialState(uid: string): UserRuntimeState {
     scheduledMessages: [],
     processingJobIds: new Set<string>(),
     autoReplies: [],
+    autoReplySettings: createDefaultAutoReplySettings(uid),
     autoForwards: [],
     pendingOutcomes: new Map<string, SchedulerOutcome>(),
     replyDeltas: new Map<string, number>(),
@@ -181,6 +189,8 @@ function createInitialState(uid: string): UserRuntimeState {
     recentEvents: [],
     recentChats: new Map<string, RecentChatRecord>(),
     groupNameCache: new Map<string, string>(),
+    groupAdminCache: new Map<string, { announce: boolean; userIsAdmin: boolean; fetchedAt: number }>(),
+    lastReplyByChat: new Map<string, number>(),
   };
 }
 
@@ -501,10 +511,19 @@ class BaileysManager {
     options: { phoneDigits?: string; waitForPairingReady?: boolean } = {},
   ): Promise<{ sock: WASocket; readyPromise: Promise<void> }> {
     const state = this.getOrCreateState(uid);
+    const hadPreviousSocket = Boolean(state.sock);
     this.clearReconnectTimer(state);
     this.teardownSocket(state);
 
     const gen = ++state.socketGen;
+    if (hadPreviousSocket) {
+      // Allow WhatsApp to finish closing the previous WebSocket before opening a new one
+      await sleep(600);
+      if (state.socketGen !== gen || state.isDisconnecting) {
+        throw new Error('Pairing request superseded by a newer attempt.');
+      }
+    }
+
     const {
       state: authState,
       saveCreds,
@@ -633,6 +652,7 @@ class BaileysManager {
         const statusCode = err?.output?.statusCode;
         const reasonText = err?.message || '';
         const isRestartRequired = statusCode === DisconnectReason.restartRequired;
+        const isConnectionReplaced = statusCode === DisconnectReason.connectionReplaced;
         const isLoggedOut =
           statusCode === DisconnectReason.loggedOut ||
           statusCode === DisconnectReason.badSession ||
@@ -669,6 +689,22 @@ class BaileysManager {
                 reconnectErr instanceof Error ? reconnectErr.message : 'Failed to finish linking.';
             });
           }, 250);
+          return;
+        }
+
+        if (isConnectionReplaced) {
+          // Do NOT auto-reconnect or overwrite the Supabase row—another live server/instance
+          // currently owns this session and reconnecting would trigger an infinite 440 conflict loop.
+          const msg = formatDisconnectReason(statusCode, reasonText);
+          this.clearReconnectTimer(state);
+          state.status = 'disconnected';
+          state.pairingCode = '';
+          state.isFinalizingLink = false;
+          state.reconnectAttempts = 0;
+          state.sock = null;
+          state.lastError = msg;
+          this.pushEvent(state, 'session', msg);
+          rejectReady?.(new Error(msg));
           return;
         }
 
@@ -746,53 +782,255 @@ class BaileysManager {
     return { sock, readyPromise };
   }
 
+  private matchesTargetList(normalizedRemote: string, list: TargetEntry[]): boolean {
+    const isGroup = normalizedRemote.endsWith('@g.us');
+    const remoteDigits = isGroup ? '' : normalizePhoneDigits(normalizedRemote.split('@')[0] || '');
+    for (const entry of list) {
+      const candidate = normalizeJid(entry.jid);
+      if (candidate === normalizedRemote) return true;
+      if (!isGroup && !candidate.endsWith('@g.us') && remoteDigits) {
+        const entryDigits = normalizePhoneDigits(candidate.split('@')[0] || '');
+        if (entryDigits && entryDigits === remoteDigits) return true;
+      }
+    }
+    return false;
+  }
+
+  private shouldTargetForAutoReply(
+    settings: AutoReplySettingsRecord,
+    normalizedRemote: string,
+  ): boolean {
+    const isGroup = normalizedRemote.endsWith('@g.us');
+    switch (settings.audienceMode) {
+      case 'selected':
+        return this.matchesTargetList(normalizedRemote, settings.allowedList);
+      case 'exclude':
+        if (this.matchesTargetList(normalizedRemote, settings.excludedList)) {
+          return false;
+        }
+        return isGroup ? settings.allowGroups : true;
+      case 'everyone':
+      default:
+        return isGroup ? settings.allowGroups : true;
+    }
+  }
+
+  private async getGroupAdminStatus(
+    state: UserRuntimeState,
+    sock: WASocket,
+    groupJid: string,
+  ): Promise<{ announce: boolean; userIsAdmin: boolean }> {
+    const cached = state.groupAdminCache.get(groupJid);
+    if (cached && Date.now() - cached.fetchedAt < 60_000) {
+      return { announce: cached.announce, userIsAdmin: cached.userIsAdmin };
+    }
+
+    try {
+      const meta = await sock.groupMetadata(groupJid);
+      const announce = Boolean(meta.announce);
+      if (meta.subject) {
+        state.groupNameCache.set(groupJid, meta.subject.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX));
+      }
+
+      const ownIdDigits = sock.user?.id
+        ? normalizePhoneDigits(jidNormalizedUser(sock.user.id).split('@')[0] || '')
+        : '';
+      const ownLidDigits = (sock.user as { lid?: string } | undefined)?.lid
+        ? normalizePhoneDigits(jidNormalizedUser((sock.user as { lid: string }).lid).split('@')[0] || '')
+        : '';
+
+      const userIsAdmin = (meta.participants || []).some((participant) => {
+        if (participant.admin !== 'admin' && participant.admin !== 'superadmin') return false;
+        const pIdDigits = normalizePhoneDigits((participant.id || '').split('@')[0].split(':')[0] || '');
+        const pPhoneDigits = normalizePhoneDigits(
+          ((participant as { phoneNumber?: string }).phoneNumber || '').split('@')[0].split(':')[0] || '',
+        );
+        return Boolean(
+          (ownIdDigits && (pIdDigits === ownIdDigits || pPhoneDigits === ownIdDigits)) ||
+            (ownLidDigits && (pIdDigits === ownLidDigits || pPhoneDigits === ownLidDigits)),
+        );
+      });
+
+      state.groupAdminCache.set(groupJid, {
+        announce,
+        userIsAdmin,
+        fetchedAt: Date.now(),
+      });
+      return { announce, userIsAdmin };
+    } catch {
+      return { announce: false, userIsAdmin: true };
+    }
+  }
+
+  private async sendEmojiReactionWithDelay(
+    state: UserRuntimeState,
+    jid: string,
+    msgKey: proto.IMessageKey,
+    emoji: string,
+  ): Promise<void> {
+    if (!state.sock || state.status !== 'connected') {
+      throw new Error('WhatsApp is not connected.');
+    }
+    if (!this.canSendAutomatedMessage(state)) {
+      throw new Error(`Anti-ban rate limit reached (${RATE_LIMIT_PER_MINUTE} messages/minute).`);
+    }
+
+    const safeEmoji = emoji.trim().slice(0, VALIDATION_LIMITS.EMOJI_MAX) || '👍';
+    await sleep(randomTypingDelayMs());
+    await state.sock.sendMessage(jid, {
+      react: {
+        text: safeEmoji,
+        key: msgKey,
+      },
+    });
+    this.recordAutomatedSend(state);
+    state.lastReplyByChat.set(jid, Date.now());
+  }
+
   private async handleIncomingMessage(
     state: UserRuntimeState,
     msg: proto.IWebMessageInfo,
   ): Promise<void> {
     if (!msg.key || msg.key.fromMe) return;
-    const remoteJid = msg.key.remoteJid;
+    const rawJid = msg.key.remoteJid;
     const messageId = msg.key.id;
-    if (!remoteJid || !messageId || remoteJid === 'status@broadcast') return;
+    if (!rawJid || !messageId || rawJid === 'status@broadcast' || rawJid.endsWith('@newsletter')) return;
     if (state.seenMessageIds.has(messageId)) return;
     this.rememberMessageId(state, messageId);
 
     const text = extractMessageText(msg.message).trim();
     if (!text) return;
 
-    const normalizedRemote = remoteJid.includes('@g.us')
-      ? remoteJid
-      : jidNormalizedUser(remoteJid);
+    const keyWithAlt = msg.key as { remoteJidAlt?: string };
+    const candidateJid =
+      rawJid.endsWith('@lid') && keyWithAlt.remoteJidAlt?.endsWith('@s.whatsapp.net')
+        ? keyWithAlt.remoteJidAlt
+        : rawJid;
 
-    // 1. Keyword Auto-Reply (first matching active rule)
-    const lowerText = text.toLowerCase();
-    for (const rule of state.autoReplies) {
-      if (!rule.enabled) continue;
-      const needle = rule.keyword.trim().toLowerCase();
-      if (!needle) continue;
-      const matched =
-        rule.matchType === 'exact' ? lowerText === needle : lowerText.includes(needle);
-      if (!matched) continue;
+    const normalizedRemote = candidateJid.includes('@g.us')
+      ? candidateJid
+      : jidNormalizedUser(candidateJid);
 
-      try {
-        await this.sendWithHumanPresence(state, normalizedRemote, rule.replyMessage);
-        state.replyDeltas.set(rule.id, (state.replyDeltas.get(rule.id) || 0) + 1);
-        this.pushEvent(
-          state,
-          'auto_reply',
-          `Replied to keyword "${rule.keyword.slice(0, 32)}" in ${normalizedRemote.split('@')[0]}.`,
-        );
-      } catch (err) {
-        this.pushEvent(
-          state,
-          'rate_limit',
-          err instanceof Error ? err.message : 'Auto-reply skipped.',
-        );
+    const isGroup = normalizedRemote.endsWith('@g.us');
+    const settings = state.autoReplySettings;
+
+    // 1. Audience & Group Targeting + Admin-Only Auto-React + Keyword/AI Auto-Reply
+    if (this.shouldTargetForAutoReply(settings, normalizedRemote)) {
+      const cooldownMs = Math.max(0, settings.cooldownSeconds) * 1000;
+      const lastReplyAt = state.lastReplyByChat.get(normalizedRemote) || 0;
+      const isCoolingDown = cooldownMs > 0 && Date.now() - lastReplyAt < cooldownMs;
+
+      if (!isCoolingDown) {
+        let canSendText = true;
+
+        // Admin-Only Group Check: if announce === true and user is NOT admin, send custom emoji reaction fallback
+        if (isGroup && state.sock) {
+          const { announce, userIsAdmin } = await this.getGroupAdminStatus(
+            state,
+            state.sock,
+            normalizedRemote,
+          );
+          if (announce && !userIsAdmin) {
+            canSendText = false;
+            if (settings.adminOnlyAutoReact) {
+              const emoji = settings.reactionEmoji?.trim() || '👍';
+              try {
+                await this.sendEmojiReactionWithDelay(state, normalizedRemote, msg.key, emoji);
+                this.pushEvent(
+                  state,
+                  'auto_reply',
+                  `Reacted ${emoji} in admin-only group ${state.groupNameCache.get(normalizedRemote) || normalizedRemote.split('@')[0]}.`,
+                );
+              } catch (err) {
+                this.pushEvent(
+                  state,
+                  'rate_limit',
+                  err instanceof Error ? err.message : 'Admin-only group reaction skipped.',
+                );
+              }
+            }
+          }
+        }
+
+        if (canSendText) {
+          // 1a. Strict Keyword Rules (highest priority)
+          let keywordMatched = false;
+          const lowerText = text.toLowerCase();
+          for (const rule of state.autoReplies) {
+            if (!rule.enabled) continue;
+            const needle = rule.keyword.trim().toLowerCase();
+            if (!needle) continue;
+            const matched =
+              rule.matchType === 'exact' ? lowerText === needle : lowerText.includes(needle);
+            if (!matched) continue;
+
+            keywordMatched = true;
+            try {
+              await this.sendWithHumanPresence(state, normalizedRemote, rule.replyMessage);
+              state.lastReplyByChat.set(normalizedRemote, Date.now());
+              state.replyDeltas.set(rule.id, (state.replyDeltas.get(rule.id) || 0) + 1);
+              this.pushEvent(
+                state,
+                'auto_reply',
+                `Replied to keyword "${rule.keyword.slice(0, 32)}" in ${normalizedRemote.split('@')[0]}.`,
+              );
+            } catch (err) {
+              this.pushEvent(
+                state,
+                'rate_limit',
+                err instanceof Error ? err.message : 'Auto-reply skipped.',
+              );
+            }
+            break;
+          }
+
+          // 1b. Optional BYOK Gemini AI Knowledge Base Auto-Reply (only if no keyword rule matched)
+          if (
+            !keywordMatched &&
+            settings.aiEnabled &&
+            settings.aiApiKey.trim() &&
+            settings.aiKnowledgeBase.trim()
+          ) {
+            if (!this.canSendAutomatedMessage(state)) {
+              this.pushEvent(
+                state,
+                'rate_limit',
+                `Rate limit reached (${RATE_LIMIT_PER_MINUTE}/min). AI reply skipped.`,
+              );
+            } else {
+              try {
+                const aiReply = await generateAiAutoReply({
+                  apiKey: settings.aiApiKey,
+                  knowledgeBase: settings.aiKnowledgeBase,
+                  tone: settings.aiTone,
+                  incomingMessage: text,
+                });
+                if (aiReply) {
+                  await this.sendWithHumanPresence(state, normalizedRemote, aiReply);
+                  state.lastReplyByChat.set(normalizedRemote, Date.now());
+                  this.pushEvent(
+                    state,
+                    'auto_reply',
+                    `Sent AI reply to ${normalizedRemote.split('@')[0]}.`,
+                  );
+                }
+              } catch (err) {
+                const errMsg = err instanceof Error ? err.message : 'AI reply failed.';
+                this.pushEvent(
+                  state,
+                  'rate_limit',
+                  errMsg.includes('API_KEY') || errMsg.includes('400') || errMsg.includes('403')
+                    ? 'AI Auto-Reply paused: check your Gemini API key.'
+                    : 'AI Auto-Reply temporarily unavailable.',
+                );
+              }
+            }
+          }
+        }
       }
-      break;
     }
 
-    // 2. Auto-Forwarding rules
+    // 2. Auto-Forwarding rules (independent of Auto-Reply targeting)
     for (const rule of state.autoForwards) {
       if (!rule.enabled) continue;
       const source = normalizeJid(rule.sourceJid);
@@ -833,6 +1071,9 @@ class BaileysManager {
       console.log('[Baileys] Supabase env vars not set; skipping startup session restore.');
       return 0;
     }
+
+    // Brief grace period on boot so a restarting/deploying sibling container closes its socket first
+    await sleep(1500);
 
     let users: Array<{ user_id: string; phone_number: string }> = [];
     try {
@@ -978,10 +1219,13 @@ class BaileysManager {
     state.scheduledMessages = [];
     state.processingJobIds.clear();
     state.autoReplies = [];
+    state.autoReplySettings = createDefaultAutoReplySettings(uid);
     state.autoForwards = [];
     state.seenMessageIds.clear();
     state.recentChats.clear();
     state.groupNameCache.clear();
+    state.groupAdminCache.clear();
+    state.lastReplyByChat.clear();
     state.isDisconnecting = false;
     this.pushEvent(state, 'session', 'Disconnected and deleted WhatsApp session data.');
 
@@ -994,12 +1238,16 @@ class BaileysManager {
       scheduledMessages: ScheduledMessageRecord[];
       autoReplies: AutoReplyRuleRecord[];
       autoForwards: AutoForwardRuleRecord[];
+      autoReplySettings?: AutoReplySettingsRecord;
     },
   ): void {
     const state = this.getOrCreateState(uid);
     state.scheduledMessages = payload.scheduledMessages.filter((item) => item.status === 'pending');
     state.autoReplies = payload.autoReplies;
     state.autoForwards = payload.autoForwards;
+    if (payload.autoReplySettings) {
+      state.autoReplySettings = payload.autoReplySettings;
+    }
   }
 
   acknowledgeSync(

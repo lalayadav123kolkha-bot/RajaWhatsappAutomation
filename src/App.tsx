@@ -39,12 +39,17 @@ import { SchedulerView } from './components/SchedulerView';
 import { AutoReplyView } from './components/AutoReplyView';
 import { AutoForwardView } from './components/AutoForwardView';
 import {
+  createDefaultAutoReplySettings,
   VALIDATION_LIMITS,
+  type AiReplyTone,
+  type AudienceMode,
   type AutoForwardRuleRecord,
   type AutoReplyRuleRecord,
+  type AutoReplySettingsRecord,
   type MatchType,
   type ScheduledMessageRecord,
   type SessionSnapshot,
+  type TargetEntry,
 } from './shared/validation';
 
 type TabKey = 'scheduler' | 'replies' | 'forwarding';
@@ -70,6 +75,9 @@ export default function App() {
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [scheduledMessages, setScheduledMessages] = useState<ScheduledMessageRecord[]>([]);
   const [autoReplies, setAutoReplies] = useState<AutoReplyRuleRecord[]>([]);
+  const [autoReplySettings, setAutoReplySettings] = useState<AutoReplySettingsRecord>(() =>
+    createDefaultAutoReplySettings(''),
+  );
   const [autoForwards, setAutoForwards] = useState<AutoForwardRuleRecord[]>([]);
   const [dataError, setDataError] = useState('');
   const [verificationSent, setVerificationSent] = useState(false);
@@ -91,6 +99,7 @@ export default function App() {
         setStatusLoaded(false);
         setScheduledMessages([]);
         setAutoReplies([]);
+        setAutoReplySettings(createDefaultAutoReplySettings(''));
         setAutoForwards([]);
         setDataError('');
         setMenuOpen(false);
@@ -220,10 +229,74 @@ export default function App() {
       },
     );
 
+    const settingsPath = `users/${uid}/autoReplySettings/config`;
+    const settingsRef = doc(db, 'users', uid, 'autoReplySettings', 'config');
+    const normalizeList = (rawList: unknown): TargetEntry[] => {
+      if (!Array.isArray(rawList)) return [];
+      return rawList
+        .slice(0, VALIDATION_LIMITS.TARGET_LIST_MAX)
+        .map((entry) => {
+          const item = (entry ?? {}) as Record<string, unknown>;
+          return {
+            jid: String(item.jid || '').trim().slice(0, VALIDATION_LIMITS.JID_MAX),
+            label: String(item.label || '').trim().slice(0, VALIDATION_LIMITS.LABEL_MAX),
+          };
+        })
+        .filter((entry) => entry.jid.length > 0);
+    };
+    const unsubSettings = onSnapshot(
+      settingsRef,
+      (snap) => {
+        if (!snap.exists()) {
+          setAutoReplySettings(createDefaultAutoReplySettings(uid));
+          return;
+        }
+        const raw = snap.data();
+        const rawMode = String(raw.audienceMode || 'everyone');
+        const audienceMode: AudienceMode =
+          rawMode === 'selected' || rawMode === 'exclude' ? rawMode : 'everyone';
+        const rawTone = String(raw.aiTone || 'hinglish');
+        const aiTone: AiReplyTone =
+          rawTone === 'hindi' || rawTone === 'english' || rawTone === 'professional'
+            ? rawTone
+            : 'hinglish';
+        const rawCooldown = Number(raw.cooldownSeconds);
+        const cooldownSeconds = Number.isFinite(rawCooldown)
+          ? Math.min(
+              VALIDATION_LIMITS.COOLDOWN_MAX,
+              Math.max(VALIDATION_LIMITS.COOLDOWN_MIN, Math.round(rawCooldown)),
+            )
+          : 15;
+        setAutoReplySettings({
+          ownerId: uid,
+          audienceMode,
+          allowGroups: Boolean(raw.allowGroups),
+          allowedList: normalizeList(raw.allowedList),
+          excludedList: normalizeList(raw.excludedList),
+          adminOnlyAutoReact:
+            typeof raw.adminOnlyAutoReact === 'boolean' ? raw.adminOnlyAutoReact : true,
+          reactionEmoji:
+            String(raw.reactionEmoji || '👍').trim().slice(0, VALIDATION_LIMITS.EMOJI_MAX) || '👍',
+          aiEnabled: Boolean(raw.aiEnabled),
+          aiApiKey: String(raw.aiApiKey || '').trim().slice(0, VALIDATION_LIMITS.API_KEY_MAX),
+          aiKnowledgeBase: String(raw.aiKnowledgeBase || '')
+            .trim()
+            .slice(0, VALIDATION_LIMITS.KNOWLEDGE_BASE_MAX),
+          aiTone,
+          cooldownSeconds,
+        });
+      },
+      (err) => {
+        setDataError(formatReadableFirestoreError(err));
+        handleFirestoreError(err, OperationType.GET, settingsPath);
+      },
+    );
+
     return () => {
       unsubSched();
       unsubReplies();
       unsubForwards();
+      unsubSettings();
     };
   }, [authReady, uid]);
 
@@ -236,13 +309,17 @@ export default function App() {
           scheduledMessages,
           autoReplies,
           autoForwards,
+          autoReplySettings: {
+            ...autoReplySettings,
+            ownerId: uid,
+          },
         })
         .catch(() => {
           // Transient network hiccup; retried on next change
         });
     }, 250);
     return () => clearTimeout(timer);
-  }, [authReady, uid, scheduledMessages, autoReplies, autoForwards]);
+  }, [authReady, uid, scheduledMessages, autoReplies, autoForwards, autoReplySettings]);
 
   // Persist non-secret WhatsApp connection metadata into Firestore
   const persistSessionState = useCallback(
@@ -456,6 +533,43 @@ export default function App() {
       await deleteDoc(doc(db, 'users', uid, 'autoReplies', id));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  }
+
+  async function handleSaveAutoReplySettings(next: AutoReplySettingsRecord) {
+    if (!uid) return;
+    const path = `users/${uid}/autoReplySettings/config`;
+    const sanitizeTargets = (items: TargetEntry[]): TargetEntry[] =>
+      items
+        .slice(0, VALIDATION_LIMITS.TARGET_LIST_MAX)
+        .map((entry) => ({
+          jid: entry.jid.trim().slice(0, VALIDATION_LIMITS.JID_MAX),
+          label: entry.label.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX),
+        }))
+        .filter((entry) => entry.jid.length > 0);
+    const clampedCooldown = Math.min(
+      VALIDATION_LIMITS.COOLDOWN_MAX,
+      Math.max(VALIDATION_LIMITS.COOLDOWN_MIN, Math.round(Number(next.cooldownSeconds) || 0)),
+    );
+    try {
+      await setDoc(doc(db, 'users', uid, 'autoReplySettings', 'config'), {
+        ownerId: uid,
+        audienceMode: next.audienceMode,
+        allowGroups: Boolean(next.allowGroups),
+        allowedList: sanitizeTargets(next.allowedList),
+        excludedList: sanitizeTargets(next.excludedList),
+        adminOnlyAutoReact: Boolean(next.adminOnlyAutoReact),
+        reactionEmoji: next.reactionEmoji.trim().slice(0, VALIDATION_LIMITS.EMOJI_MAX) || '👍',
+        aiEnabled: Boolean(next.aiEnabled),
+        aiApiKey: next.aiApiKey.trim().slice(0, VALIDATION_LIMITS.API_KEY_MAX),
+        aiKnowledgeBase: next.aiKnowledgeBase.trim().slice(0, VALIDATION_LIMITS.KNOWLEDGE_BASE_MAX),
+        aiTone: next.aiTone,
+        cooldownSeconds: clampedCooldown,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      setDataError(formatReadableFirestoreError(err));
+      handleFirestoreError(err, OperationType.WRITE, path);
     }
   }
 
@@ -765,7 +879,9 @@ export default function App() {
             {activeTab === 'replies' && (
               <AutoReplyView
                 rules={autoReplies}
+                settings={autoReplySettings}
                 t={t}
+                onSaveSettings={handleSaveAutoReplySettings}
                 onCreate={handleCreateAutoReply}
                 onToggle={handleToggleAutoReply}
                 onDelete={handleDeleteAutoReply}

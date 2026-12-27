@@ -67,10 +67,38 @@ const autoForwardSchema = z.object({
   forwardCount: z.number().min(0).max(1_000_000),
 });
 
+const targetEntrySchema = z.object({
+  jid: z
+    .string()
+    .min(VALIDATION_LIMITS.JID_MIN)
+    .max(VALIDATION_LIMITS.JID_MAX)
+    .regex(VALIDATION_PATTERNS.WHATSAPP_JID),
+  label: z.string().max(VALIDATION_LIMITS.LABEL_MAX),
+});
+
+const autoReplySettingsSchema = z.object({
+  ownerId: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
+  audienceMode: z.enum(['everyone', 'selected', 'exclude']),
+  allowGroups: z.boolean(),
+  allowedList: z.array(targetEntrySchema).max(VALIDATION_LIMITS.TARGET_LIST_MAX),
+  excludedList: z.array(targetEntrySchema).max(VALIDATION_LIMITS.TARGET_LIST_MAX),
+  adminOnlyAutoReact: z.boolean(),
+  reactionEmoji: z.string().min(1).max(VALIDATION_LIMITS.EMOJI_MAX),
+  aiEnabled: z.boolean(),
+  aiApiKey: z.string().max(VALIDATION_LIMITS.API_KEY_MAX),
+  aiKnowledgeBase: z.string().max(VALIDATION_LIMITS.KNOWLEDGE_BASE_MAX),
+  aiTone: z.enum(['hinglish', 'hindi', 'english', 'professional']),
+  cooldownSeconds: z
+    .number()
+    .min(VALIDATION_LIMITS.COOLDOWN_MIN)
+    .max(VALIDATION_LIMITS.COOLDOWN_MAX),
+});
+
 const syncSchema = z.object({
   scheduledMessages: z.array(scheduledMessageSchema).max(100),
   autoReplies: z.array(autoReplySchema).max(100),
   autoForwards: z.array(autoForwardSchema).max(100),
+  autoReplySettings: autoReplySettingsSchema.optional(),
 });
 
 const ackSchema = z.object({
@@ -178,11 +206,16 @@ async function bootstrap(): Promise<void> {
     const scheduledMessages = parsed.data.scheduledMessages.filter((item) => item.ownerId === uid);
     const autoReplies = parsed.data.autoReplies.filter((item) => item.ownerId === uid);
     const autoForwards = parsed.data.autoForwards.filter((item) => item.ownerId === uid);
+    const autoReplySettings =
+      parsed.data.autoReplySettings && parsed.data.autoReplySettings.ownerId === uid
+        ? parsed.data.autoReplySettings
+        : undefined;
 
     baileysManager.syncUserAutomation(uid, {
       scheduledMessages,
       autoReplies,
       autoForwards,
+      autoReplySettings,
     });
 
     res.json({ ok: true });

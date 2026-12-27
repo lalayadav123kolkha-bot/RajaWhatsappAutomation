@@ -247,6 +247,90 @@
         }
       },
       "required": ["ownerId", "status", "phoneNumber", "pairingCode", "messagesThisMinute", "lastConnectedAtIso", "updatedAt"]
+    },
+    "AutoReplySettings": {
+      "title": "AutoReplySettings",
+      "description": "User-isolated Auto-Reply targeting, admin-only group emoji reaction, cooldown, and optional BYOK Gemini AI Knowledge Base settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID."
+        },
+        "audienceMode": {
+          "type": "string",
+          "enum": ["everyone", "selected", "exclude"],
+          "description": "Who receives auto-replies."
+        },
+        "allowGroups": {
+          "type": "boolean",
+          "description": "Whether groups receive auto-replies in everyone or exclude modes."
+        },
+        "allowedList": {
+          "type": "array",
+          "description": "Selected contact/group JIDs allowed to receive auto-replies (max 50)."
+        },
+        "excludedList": {
+          "type": "array",
+          "description": "Excluded contact/group JIDs blocked from receiving auto-replies (max 50)."
+        },
+        "adminOnlyAutoReact": {
+          "type": "boolean",
+          "description": "Send custom emoji reaction in admin-only groups when user cannot send text."
+        },
+        "reactionEmoji": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "description": "Single reaction emoji used in admin-only groups."
+        },
+        "aiEnabled": {
+          "type": "boolean",
+          "description": "Whether optional Gemini AI Knowledge Base fallback auto-reply is enabled."
+        },
+        "aiApiKey": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "User-supplied Gemini API key stored strictly under the owner's private document."
+        },
+        "aiKnowledgeBase": {
+          "type": "string",
+          "maxLength": 4000,
+          "description": "User business or personal information for AI auto-reply context."
+        },
+        "aiTone": {
+          "type": "string",
+          "enum": ["hinglish", "hindi", "english", "professional"],
+          "description": "Preferred tone and language for AI replies."
+        },
+        "cooldownSeconds": {
+          "type": "number",
+          "description": "Minimum seconds between consecutive automated replies to the same chat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "audienceMode",
+        "allowGroups",
+        "allowedList",
+        "excludedList",
+        "adminOnlyAutoReact",
+        "reactionEmoji",
+        "aiEnabled",
+        "aiApiKey",
+        "aiKnowledgeBase",
+        "aiTone",
+        "cooldownSeconds",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -269,6 +353,10 @@
     "/users/{userId}/whatsappSession/{docId}": {
       "schema": { "$ref": "#/entities/WhatsAppSessionState" },
       "description": "Non-secret WhatsApp connection metadata owned by the user."
+    },
+    "/users/{userId}/autoReplySettings/{docId}": {
+      "schema": { "$ref": "#/entities/AutoReplySettings" },
+      "description": "User-isolated Auto-Reply targeting, emoji auto-react, and AI Knowledge Base settings."
     }
   }
 }
