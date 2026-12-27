@@ -27,12 +27,15 @@ export const VALIDATION_LIMITS = {
   KNOWLEDGE_BASE_MAX: 4000,
   COOLDOWN_MIN: 0,
   COOLDOWN_MAX: 300,
+  MAX_FORWARD_TARGETS: 5,
 } as const;
 
 export const VALIDATION_PATTERNS = {
   SAFE_ID: /^[a-zA-Z0-9_-]+$/,
   PHONE_E164: /^\+?[0-9]{7,15}$/,
   WHATSAPP_JID: /^[0-9a-zA-Z._-]+@(s\.whatsapp\.net|g\.us)$/,
+  WHATSAPP_GROUP_JID: /^[0-9a-zA-Z._-]+@g\.us$/,
+  WHATSAPP_MEMBER_TARGET: /^(\+?[0-9]{7,15}|[0-9a-zA-Z._-]+@(s\.whatsapp\.net|lid))$/,
 } as const;
 
 export function normalizePhoneDigits(input: string): string {
@@ -64,14 +67,57 @@ export function formatPairingCode(code: string): string {
   return clean;
 }
 
+export function isGroupJid(input: string): boolean {
+  return VALIDATION_PATTERNS.WHATSAPP_GROUP_JID.test(input.trim());
+}
+
+export function isValidScheduledRecipient(input: string): boolean {
+  const trimmed = input.trim();
+  return VALIDATION_PATTERNS.PHONE_E164.test(trimmed) || VALIDATION_PATTERNS.WHATSAPP_GROUP_JID.test(trimmed);
+}
+
+export function normalizeScheduledRecipient(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed.endsWith('@g.us')) {
+    return trimmed;
+  }
+  return normalizePhoneForStorage(trimmed);
+}
+
+export function toWhatsAppSendJid(recipient: string): string {
+  const trimmed = recipient.trim();
+  if (trimmed.endsWith('@g.us')) {
+    return trimmed;
+  }
+  const digits = normalizePhoneDigits(trimmed);
+  return digits ? `${digits}@s.whatsapp.net` : trimmed;
+}
+
+export function extractJidDigits(value: string): string {
+  if (!value) return '';
+  const beforeAt = value.trim().split('@')[0] || '';
+  const beforeColon = beforeAt.split(':')[0] || '';
+  return normalizePhoneDigits(beforeColon);
+}
+
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
 export type ScheduledStatus = 'pending' | 'sent' | 'failed' | 'cancelled';
 export type MatchType = 'exact' | 'contains';
+export type RuleTargetType = 'all' | 'contact' | 'group' | 'group_member';
+export type RuleActionType = 'reply' | 'react';
+
+export interface GroupParticipantRecord {
+  jid: string;
+  phoneNumber: string;
+  label: string;
+  isAdmin: boolean;
+}
 
 export interface ScheduledMessageRecord {
   id: string;
   ownerId: string;
   recipientPhone: string;
+  recipientLabel?: string;
   message: string;
   scheduledForIso: string;
   status: ScheduledStatus;
@@ -87,6 +133,13 @@ export interface AutoReplyRuleRecord {
   replyMessage: string;
   enabled: boolean;
   triggerCount: number;
+  targetType?: RuleTargetType;
+  targetJid?: string;
+  targetLabel?: string;
+  targetMemberJid?: string;
+  targetMemberLabel?: string;
+  actionType?: RuleActionType;
+  reactionEmoji?: string;
 }
 
 export interface AutoForwardRuleRecord {
@@ -96,8 +149,31 @@ export interface AutoForwardRuleRecord {
   sourceLabel: string;
   targetJid: string;
   targetLabel: string;
+  targetJids?: string[];
+  targetLabels?: string[];
   enabled: boolean;
   forwardCount: number;
+}
+
+export function resolveForwardTargets(
+  rule: Pick<AutoForwardRuleRecord, 'targetJid' | 'targetLabel' | 'targetJids' | 'targetLabels'>,
+): Array<{ jid: string; label: string }> {
+  if (Array.isArray(rule.targetJids) && rule.targetJids.length > 0) {
+    const labels = Array.isArray(rule.targetLabels) ? rule.targetLabels : [];
+    const seen = new Set<string>();
+    const results: Array<{ jid: string; label: string }> = [];
+    for (let i = 0; i < rule.targetJids.length && results.length < VALIDATION_LIMITS.MAX_FORWARD_TARGETS; i += 1) {
+      const cleanJid = normalizeJid(rule.targetJids[i] || '');
+      if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(cleanJid) || seen.has(cleanJid)) continue;
+      seen.add(cleanJid);
+      const rawLabel = (labels[i] || '').trim().slice(0, VALIDATION_LIMITS.LABEL_MAX);
+      results.push({ jid: cleanJid, label: rawLabel || cleanJid.split('@')[0] });
+    }
+    return results;
+  }
+  const single = normalizeJid(rule.targetJid || '');
+  if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(single)) return [];
+  return [{ jid: single, label: (rule.targetLabel || '').trim() || single.split('@')[0] }];
 }
 
 export interface SessionSnapshot {
@@ -161,4 +237,35 @@ export function createDefaultAutoReplySettings(ownerId: string): AutoReplySettin
   };
 }
 
+/**
+ * Splits a comma-separated keyword string into trimmed, non-empty keywords.
+ */
+export function parseKeywords(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
 
+/**
+ * Returns true if the incoming message matches ANY comma-separated keyword
+ * in the rule (case-insensitive).
+ */
+export function matchesAutoReplyRule(
+  incomingText: string,
+  keywordRaw: string,
+  matchType: MatchType,
+): boolean {
+  const normalizedIncoming = incomingText.trim().toLowerCase();
+  if (!normalizedIncoming) return false;
+
+  const keywords = parseKeywords(keywordRaw);
+  if (keywords.length === 0) return false;
+
+  return keywords.some((word) => {
+    const needle = word.toLowerCase();
+    return matchType === 'exact'
+      ? normalizedIncoming === needle
+      : normalizedIncoming.includes(needle);
+  });
+}

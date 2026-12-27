@@ -4,6 +4,7 @@ import type {
   AutoReplyRuleRecord,
   AutoReplySettingsRecord,
   ConnectionStatus,
+  GroupParticipantRecord,
   RecentChatRecord,
   ScheduledMessageRecord,
   SessionSnapshot,
@@ -57,6 +58,11 @@ export const api = {
   getStatus: () => authFetch<StatusApiResponse>('/api/whatsapp/status'),
 
   getRecentChats: () => authFetch<{ chats: RecentChatRecord[] }>('/api/whatsapp/recent-chats'),
+
+  getGroupParticipants: (groupJid: string) =>
+    authFetch<{ participants: GroupParticipantRecord[] }>(
+      `/api/whatsapp/group-participants?groupJid=${encodeURIComponent(groupJid)}`,
+    ),
 
   requestPairingCode: (phoneNumber: string) =>
     authFetch<{ pairingCode: string; formattedCode: string; status: ConnectionStatus }>(

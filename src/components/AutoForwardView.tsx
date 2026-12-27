@@ -1,13 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowRight, Check, MessageSquareText, RefreshCw, Search, Trash2, Users } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  ArrowRight,
+  Check,
+  MessageSquareText,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2,
+  User,
+  Users,
+  X,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import type { Translations } from '../i18n/translations';
 import {
   normalizeJid,
+  resolveForwardTargets,
   VALIDATION_LIMITS,
   VALIDATION_PATTERNS,
   type AutoForwardRuleRecord,
   type RecentChatRecord,
+  type TargetEntry,
 } from '../shared/validation';
 
 interface AutoForwardViewProps {
@@ -16,12 +30,15 @@ interface AutoForwardViewProps {
   onCreate: (input: {
     sourceJid: string;
     sourceLabel: string;
-    targetJid: string;
-    targetLabel: string;
+    targetJids: string[];
+    targetLabels: string[];
   }) => Promise<void>;
   onToggle: (id: string, enabled: boolean) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
+
+type PickerMode = 'source' | 'targets';
+type PickerTab = 'contacts' | 'groups';
 
 function formatChatTime(iso: string): string {
   const ms = Date.parse(iso);
@@ -38,72 +55,191 @@ function formatChatTime(iso: string): string {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+function compactJidLabel(jid: string): string {
+  if (jid.endsWith('@g.us')) return jid;
+  const digits = jid.split('@')[0]?.split(':')[0] || jid;
+  return digits ? `+${digits}` : jid;
+}
+
 export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: AutoForwardViewProps) {
+  const maxTargets = VALIDATION_LIMITS.MAX_FORWARD_TARGETS;
+
+  // Step 1 — Source state
   const [sourceInput, setSourceInput] = useState('');
   const [sourceLabel, setSourceLabel] = useState('');
-  const [targetInput, setTargetInput] = useState('');
-  const [targetLabel, setTargetLabel] = useState('');
+
+  // Step 2 — Multi-target state (1..5 targets)
+  const [selectedTargets, setSelectedTargets] = useState<TargetEntry[]>([]);
+  const [manualTargetInput, setManualTargetInput] = useState('');
+  const [manualTargetLabel, setManualTargetLabel] = useState('');
+
+  // Form feedback & busy state
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Recent chats JID picker state (strictly isolated to this user's WhatsApp session)
+  // Shared 2-tab Recent Chat Picker Modal state
+  const [pickerMode, setPickerMode] = useState<PickerMode | null>(null);
+  const [pickerTab, setPickerTab] = useState<PickerTab>('contacts');
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [draftTargets, setDraftTargets] = useState<TargetEntry[]>([]);
   const [recentChats, setRecentChats] = useState<RecentChatRecord[]>([]);
   const [loadingChats, setLoadingChats] = useState(false);
   const [chatsError, setChatsError] = useState('');
-  const [chatQuery, setChatQuery] = useState('');
-  const formRef = useRef<HTMLElement | null>(null);
 
   const loadRecentChats = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoadingChats(true);
     try {
-      const { chats } = await api.getRecentChats();
-      setRecentChats(chats);
+      const res = await api.getRecentChats();
+      setRecentChats(Array.isArray(res.chats) ? res.chats : []);
       setChatsError('');
     } catch (err) {
-      if (showSpinner) {
-        setChatsError(err instanceof Error ? err.message : 'Unable to load recent chats.');
-      }
+      setChatsError(err instanceof Error ? err.message : 'Could not load recent chats.');
     } finally {
       if (showSpinner) setLoadingChats(false);
     }
   }, []);
 
+  // Load chats when modal opens & allow gentle refresh on open
   useEffect(() => {
+    if (!pickerMode) return;
     void loadRecentChats(true);
-    const interval = setInterval(() => {
-      void loadRecentChats(false);
-    }, 6000);
-    return () => clearInterval(interval);
-  }, [loadRecentChats]);
+  }, [pickerMode, loadRecentChats]);
+
+  // Close picker modal on Escape key
+  useEffect(() => {
+    if (!pickerMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPickerMode(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pickerMode]);
+
+  const contactsList = useMemo(
+    () => recentChats.filter((c) => !c.isGroup && c.jid.endsWith('@s.whatsapp.net')),
+    [recentChats],
+  );
+
+  const groupsList = useMemo(
+    () => recentChats.filter((c) => c.isGroup || c.jid.endsWith('@g.us')),
+    [recentChats],
+  );
 
   const filteredChats = useMemo(() => {
-    const q = chatQuery.trim().toLowerCase();
-    if (!q) return recentChats;
-    return recentChats.filter(
+    const base = pickerTab === 'groups' ? groupsList : contactsList;
+    const q = pickerQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
       (chat) =>
         chat.name.toLowerCase().includes(q) ||
         chat.phoneNumber.toLowerCase().includes(q) ||
         chat.jid.toLowerCase().includes(q) ||
         chat.lastMessage.toLowerCase().includes(q),
     );
-  }, [recentChats, chatQuery]);
+  }, [contactsList, groupsList, pickerQuery, pickerTab]);
 
-  function handlePickSource(chat: RecentChatRecord) {
-    setSourceInput(chat.jid);
-    setSourceLabel(chat.name.slice(0, VALIDATION_LIMITS.LABEL_MAX));
+  const normalizedSourcePreview = useMemo(() => normalizeJid(sourceInput), [sourceInput]);
+
+  function openSourcePicker() {
     setError('');
-    setNotice(`${t.sourceFilledNotice} ${chat.name}`);
-    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    setPickerQuery('');
+    setPickerTab(normalizedSourcePreview.endsWith('@g.us') ? 'groups' : 'contacts');
+    setPickerMode('source');
   }
 
-  function handlePickTarget(chat: RecentChatRecord) {
-    setTargetInput(chat.jid);
-    setTargetLabel(chat.name.slice(0, VALIDATION_LIMITS.LABEL_MAX));
+  function openTargetsPicker() {
     setError('');
-    setNotice(`${t.targetFilledNotice} ${chat.name}`);
-    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    setPickerQuery('');
+    setDraftTargets(selectedTargets.map((entry) => ({ ...entry })));
+    setPickerTab('contacts');
+    setPickerMode('targets');
+  }
+
+  function handleSelectSourceChat(chat: RecentChatRecord) {
+    const cleanJid = normalizeJid(chat.jid);
+    const label = (chat.name || chat.phoneNumber || cleanJid.split('@')[0]).slice(
+      0,
+      VALIDATION_LIMITS.LABEL_MAX,
+    );
+    setSourceInput(cleanJid);
+    setSourceLabel(label);
+    // Remove from selected targets if user picked the same chat as source
+    setSelectedTargets((prev) => prev.filter((item) => item.jid !== cleanJid));
+    setError('');
+    setNotice(`${t.sourceFilledNotice} "${label}".`);
+    setPickerMode(null);
+  }
+
+  function handleToggleDraftTarget(chat: RecentChatRecord) {
+    const cleanJid = normalizeJid(chat.jid);
+    if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(cleanJid)) return;
+
+    setDraftTargets((prev) => {
+      const exists = prev.some((item) => item.jid === cleanJid);
+      if (exists) {
+        return prev.filter((item) => item.jid !== cleanJid);
+      }
+      if (prev.length >= maxTargets) {
+        return prev;
+      }
+      const label = (chat.name || chat.phoneNumber || cleanJid.split('@')[0]).slice(
+        0,
+        VALIDATION_LIMITS.LABEL_MAX,
+      );
+      return [...prev, { jid: cleanJid, label }];
+    });
+  }
+
+  function handleApplyDraftTargets() {
+    const filtered = normalizedSourcePreview
+      ? draftTargets.filter((entry) => entry.jid !== normalizedSourcePreview)
+      : draftTargets;
+    setSelectedTargets(filtered.slice(0, maxTargets));
+    setError('');
+    if (normalizedSourcePreview && filtered.length < draftTargets.length) {
+      setNotice(t.fwdErrTargetMatchesSource);
+    } else {
+      setNotice('');
+    }
+    setPickerMode(null);
+  }
+
+  function handleAddManualTarget() {
+    setError('');
+    setNotice('');
+    const jid = normalizeJid(manualTargetInput);
+    if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(jid)) {
+      setError(t.errInvalidTargetJid);
+      return;
+    }
+    if (normalizedSourcePreview && jid === normalizedSourcePreview) {
+      setError(t.fwdErrTargetMatchesSource);
+      return;
+    }
+    if (selectedTargets.some((item) => item.jid === jid)) {
+      setError(t.fwdErrDuplicateTarget);
+      return;
+    }
+    if (selectedTargets.length >= maxTargets) {
+      setError(t.fwdMaxTargetsError);
+      return;
+    }
+    const label = (manualTargetLabel.trim() || jid.split('@')[0]).slice(
+      0,
+      VALIDATION_LIMITS.LABEL_MAX,
+    );
+    setSelectedTargets((prev) => [...prev, { jid, label }]);
+    setManualTargetInput('');
+    setManualTargetLabel('');
+  }
+
+  function handleRemoveTarget(jid: string) {
+    setSelectedTargets((prev) => prev.filter((item) => item.jid !== jid));
+    setError('');
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -112,18 +248,46 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
     setNotice('');
 
     const sourceJid = normalizeJid(sourceInput);
-    const targetJid = normalizeJid(targetInput);
-
     if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(sourceJid)) {
       setError(t.errInvalidSourceJid);
       return;
     }
-    if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(targetJid)) {
-      setError(t.errInvalidTargetJid);
+
+    // If user typed a manual target without pressing Add, include it cleanly
+    let finalTargets = [...selectedTargets];
+    if (manualTargetInput.trim()) {
+      const manualJid = normalizeJid(manualTargetInput);
+      if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(manualJid)) {
+        setError(t.errInvalidTargetJid);
+        return;
+      }
+      if (!finalTargets.some((entry) => entry.jid === manualJid)) {
+        if (finalTargets.length >= maxTargets) {
+          setError(t.fwdMaxTargetsError);
+          return;
+        }
+        finalTargets.push({
+          jid: manualJid,
+          label: (manualTargetLabel.trim() || manualJid.split('@')[0]).slice(
+            0,
+            VALIDATION_LIMITS.LABEL_MAX,
+          ),
+        });
+      }
+    }
+
+    if (finalTargets.length === 0) {
+      setError(t.fwdErrNoTargets);
       return;
     }
-    if (sourceJid === targetJid) {
-      setError(t.errSameJid);
+
+    if (finalTargets.length > maxTargets) {
+      setError(t.fwdMaxTargetsError);
+      return;
+    }
+
+    if (finalTargets.some((entry) => entry.jid === sourceJid)) {
+      setError(t.fwdErrTargetMatchesSource);
       return;
     }
 
@@ -132,13 +296,16 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
       await onCreate({
         sourceJid,
         sourceLabel: sourceLabel.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX),
-        targetJid,
-        targetLabel: targetLabel.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX),
+        targetJids: finalTargets.map((entry) => entry.jid),
+        targetLabels: finalTargets.map((entry) =>
+          (entry.label || entry.jid.split('@')[0]).trim().slice(0, VALIDATION_LIMITS.LABEL_MAX),
+        ),
       });
       setSourceInput('');
       setSourceLabel('');
-      setTargetInput('');
-      setTargetLabel('');
+      setSelectedTargets([]);
+      setManualTargetInput('');
+      setManualTargetLabel('');
       setNotice(t.fwdSaved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save auto-forward rule.');
@@ -171,228 +338,237 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
     }
   }
 
+  const draftLimitReached = draftTargets.length >= maxTargets;
+  const targetLimitReached = selectedTargets.length >= maxTargets;
+
   return (
     <div className="space-y-6">
-      {/* Live Chat / Recent Messages JID Picker */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5 min-w-0">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              {t.recentChatsHeading}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-              {t.recentChatsSub}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadRecentChats(true)}
-            disabled={loadingChats}
-            className="min-h-[38px] px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loadingChats ? 'animate-spin' : ''}`} />
-            <span>{loadingChats ? t.recentChatsRefreshing : t.recentChatsRefresh}</span>
-          </button>
-        </div>
-
-        {recentChats.length > 4 && (
-          <div className="px-5 sm:px-6 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={chatQuery}
-                onChange={(e) => setChatQuery(e.target.value)}
-                placeholder={t.recentChatsSearchPlaceholder}
-                className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
-              />
-            </div>
-          </div>
-        )}
-
-        {chatsError && (
-          <div className="px-5 sm:px-6 py-3 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border-b border-red-200 dark:border-red-800/70">
-            {chatsError}
-          </div>
-        )}
-
-        {recentChats.length === 0 ? (
-          <div className="px-6 py-9 text-center space-y-1.5">
-            <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              {t.recentChatsEmptyTitle}
-            </p>
-            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-              {t.recentChatsEmptyDesc}
-            </p>
-          </div>
-        ) : filteredChats.length === 0 ? (
-          <div className="px-6 py-8 text-center">
-            <p className="text-sm text-slate-500 dark:text-slate-400">{t.recentChatsEmptyTitle}</p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[340px] overflow-y-auto">
-            {filteredChats.map((chat) => {
-              const isSelectedSource = sourceInput.trim() === chat.jid;
-              const isSelectedTarget = targetInput.trim() === chat.jid;
-              const formattedTime = formatChatTime(chat.lastMessageAtIso);
-              return (
-                <div
-                  key={chat.jid}
-                  className="px-5 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-                      {chat.isGroup ? (
-                        <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      ) : (
-                        <MessageSquareText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      )}
-                      <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {chat.name}
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        · {chat.isGroup ? t.recentChatsGroupLabel : t.recentChatsDirectLabel}
-                      </span>
-                      {formattedTime && (
-                        <span className="text-xs text-slate-400 dark:text-slate-500 font-mono tabular-nums">
-                          · {formattedTime}
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="text-xs font-mono text-slate-500 dark:text-slate-400 break-all">
-                      {chat.phoneNumber ? `${chat.phoneNumber} · ` : ''}
-                      {chat.jid}
-                    </p>
-
-                    <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
-                      {chat.lastMessage || t.recentChatsNoMessages}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handlePickSource(chat)}
-                      className={`min-h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
-                        isSelectedSource
-                          ? 'bg-emerald-700 dark:bg-emerald-600 border-emerald-700 dark:border-emerald-600 text-white'
-                          : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400'
-                      }`}
-                    >
-                      {isSelectedSource && <Check className="w-3.5 h-3.5 shrink-0" />}
-                      <span>{t.setAsSource}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handlePickTarget(chat)}
-                      className={`min-h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
-                        isSelectedTarget
-                          ? 'bg-slate-900 dark:bg-slate-100 border-slate-900 dark:border-slate-100 text-white dark:text-slate-900'
-                          : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-900 dark:hover:border-slate-300'
-                      }`}
-                    >
-                      {isSelectedTarget && <Check className="w-3.5 h-3.5 shrink-0" />}
-                      <span>{t.setAsTarget}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* Auto-Forward Rule Form (manual JID entry fallback + auto-filled targets) */}
-      <section
-        ref={formRef}
-        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5"
-      >
+      {/* Clean 2-Step Rule Creation Form (no top clutter) */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-6">
         <div className="space-y-1">
           <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
             {t.fwdHeading}
           </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            {t.manualFallbackLabel} · {t.fwdSub}
-          </p>
+          <p className="text-sm text-slate-600 dark:text-slate-400">{t.fwdSub}</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="fwd-source"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                {t.sourceJidLabel}
-              </label>
+        <form onSubmit={handleSubmit} className="space-y-6">
+          {/* STEP 1 — Select Whose Message to Send (Source) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-700 dark:bg-emerald-600 text-white text-xs font-semibold">
+                  1
+                </span>
+                <label
+                  htmlFor="fwd-source"
+                  className="text-sm font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  {t.fwdSourceFieldLabel}
+                </label>
+              </div>
+              {sourceInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceInput('');
+                    setSourceLabel('');
+                  }}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  {t.fwdClearSource}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
               <input
                 id="fwd-source"
                 type="text"
                 required
                 value={sourceInput}
                 onChange={(e) => setSourceInput(e.target.value)}
-                placeholder="919876543210 or 1203630...@g.us"
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                placeholder={t.fwdSourcePlaceholder}
+                className="flex-1 min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 placeholder:font-sans focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
               />
+              <button
+                type="button"
+                onClick={openSourcePicker}
+                className="min-h-[44px] px-4 py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80 text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <MessageSquareText className="w-4 h-4 shrink-0" />
+                {t.fwdSelectFromRecentBtn}
+              </button>
             </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="fwd-source-label"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                {t.sourceLabelOptional}
-              </label>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
               <input
                 id="fwd-source-label"
                 type="text"
                 maxLength={VALIDATION_LIMITS.LABEL_MAX}
                 value={sourceLabel}
                 onChange={(e) => setSourceLabel(e.target.value)}
-                placeholder={t.sourceLabelPlaceholder}
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                placeholder={`${t.sourceLabelOptional} — ${t.sourceLabelPlaceholder}`}
+                className="flex-1 min-h-[40px] px-3.5 py-1.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
               />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="fwd-target"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                {t.targetJidLabel}
-              </label>
-              <input
-                id="fwd-target"
-                type="text"
-                required
-                value={targetInput}
-                onChange={(e) => setTargetInput(e.target.value)}
-                placeholder="919876543211 or 1203630...@g.us"
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="fwd-target-label"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                {t.targetLabelOptional}
-              </label>
-              <input
-                id="fwd-target-label"
-                type="text"
-                maxLength={VALIDATION_LIMITS.LABEL_MAX}
-                value={targetLabel}
-                onChange={(e) => setTargetLabel(e.target.value)}
-                placeholder={t.targetLabelPlaceholder}
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
-              />
+              {VALIDATION_PATTERNS.WHATSAPP_JID.test(normalizedSourcePreview) && (
+                <span className="inline-flex items-center gap-1.5 self-start sm:self-center text-xs font-medium text-emerald-800 dark:text-emerald-300 bg-emerald-100/80 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800/70 px-2.5 py-1 rounded-md shrink-0">
+                  {normalizedSourcePreview.endsWith('@g.us') ? (
+                    <Users className="w-3.5 h-3.5" />
+                  ) : (
+                    <User className="w-3.5 h-3.5" />
+                  )}
+                  {normalizedSourcePreview.endsWith('@g.us')
+                    ? t.recentChatsGroupLabel
+                    : t.recentChatsDirectLabel}
+                </span>
+              )}
             </div>
           </div>
 
-          <div className="flex justify-end">
+          {/* STEP 2 — Select Target (Where to Forward, 1–5 contacts or groups) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-700 dark:bg-emerald-600 text-white text-xs font-semibold shrink-0">
+                  2
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {t.fwdStep2Heading}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t.fwdTargetSectionLabel}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-2.5 py-1 rounded-md">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  {t.fwdMaxTargetsBadge}
+                </span>
+                <span className="text-xs font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 rounded-md">
+                  {selectedTargets.length} / {maxTargets}
+                </span>
+              </div>
+            </div>
+
+            {/* Primary picker button */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <button
+                type="button"
+                onClick={openTargetsPicker}
+                className="min-h-[44px] px-4 py-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80 text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+              >
+                <MessageSquareText className="w-4 h-4 shrink-0" />
+                {t.fwdSelectFromRecentBtn}
+                {selectedTargets.length > 0 && (
+                  <span className="ml-0.5 text-xs font-mono tabular-nums px-1.5 py-0.5 rounded bg-emerald-700 dark:bg-emerald-600 text-white">
+                    {selectedTargets.length}
+                  </span>
+                )}
+              </button>
+              {targetLimitReached && (
+                <span className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                  {t.fwdLimitReachedHint}
+                </span>
+              )}
+            </div>
+
+            {/* Selected Target Chips */}
+            {selectedTargets.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {selectedTargets.map((entry) => {
+                  const isGroup = entry.jid.endsWith('@g.us');
+                  return (
+                    <span
+                      key={entry.jid}
+                      className="inline-flex items-center gap-2 max-w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg pl-2.5 pr-1.5 py-1.5 text-xs shadow-2xs"
+                    >
+                      <span
+                        className={`inline-flex h-5 w-5 items-center justify-center rounded ${
+                          isGroup
+                            ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300'
+                            : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                        } shrink-0`}
+                      >
+                        {isGroup ? <Users className="w-3 h-3" /> : <User className="w-3 h-3" />}
+                      </span>
+                      <span className="min-w-0 flex flex-col">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100 truncate max-w-[160px]">
+                          {entry.label || compactJidLabel(entry.jid)}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[180px]">
+                          {compactJidLabel(entry.jid)}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveTarget(entry.jid)}
+                        aria-label={`Remove ${entry.label || entry.jid}`}
+                        className="p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded transition-colors cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Manual Fallback Input Row */}
+            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                {t.manualFallbackLabel}
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  id="fwd-manual-target"
+                  type="text"
+                  value={manualTargetInput}
+                  onChange={(e) => setManualTargetInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddManualTarget();
+                    }
+                  }}
+                  disabled={targetLimitReached}
+                  placeholder={t.fwdManualTargetPlaceholder}
+                  className="flex-1 min-h-[42px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-60 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                />
+                <input
+                  id="fwd-manual-target-label"
+                  type="text"
+                  maxLength={VALIDATION_LIMITS.LABEL_MAX}
+                  value={manualTargetLabel}
+                  onChange={(e) => setManualTargetLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddManualTarget();
+                    }
+                  }}
+                  disabled={targetLimitReached}
+                  placeholder={t.fwdManualTargetLabelPlaceholder}
+                  className="sm:w-44 min-h-[42px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-60 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddManualTarget}
+                  disabled={targetLimitReached || !manualTargetInput.trim()}
+                  className="min-h-[42px] px-4 py-2 bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 disabled:opacity-50 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  {t.fwdAddManualTargetBtn}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t.antiBanNote}</p>
             <button
               type="submit"
               disabled={submitting}
@@ -434,68 +610,356 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
             <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
               {t.emptyFwdTitle}
             </p>
-            <p className="text-sm text-slate-500 dark:text-slate-400">{t.emptyFwdDesc}</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">{t.fwdRoutesEmptyDesc}</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {rules.map((rule) => (
-              <div
-                key={rule.id}
-                className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
-              >
-                <div className="space-y-1 min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-sm text-slate-900 dark:text-slate-100">
-                    <span className="font-semibold">
-                      {rule.sourceLabel || rule.sourceJid.split('@')[0]}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span className="font-semibold">
-                      {rule.targetLabel || rule.targetJid.split('@')[0]}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all">
-                    {rule.sourceJid} → {rule.targetJid} ·{' '}
-                    <span className="tabular-nums">{rule.forwardCount}</span>{' '}
-                    {t.forwardedSuffix}
-                  </p>
-                </div>
+            {rules.map((rule) => {
+              const targets = resolveForwardTargets(rule);
+              const sourceIsGroup = rule.sourceJid.endsWith('@g.us');
+              return (
+                <div
+                  key={rule.id}
+                  className="px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <div className="space-y-2 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-slate-900 dark:text-slate-100">
+                      <span className="inline-flex items-center gap-1.5 font-semibold bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-md">
+                        {sourceIsGroup ? (
+                          <Users className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                        ) : (
+                          <User className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        )}
+                        <span className="truncate max-w-[180px]">
+                          {rule.sourceLabel || compactJidLabel(rule.sourceJid)}
+                        </span>
+                      </span>
 
-                <div className="flex items-center gap-3.5 shrink-0">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={rule.enabled}
-                    aria-label={`Toggle forwarding from ${rule.sourceJid}`}
-                    disabled={busyId === rule.id}
-                    onClick={() => handleToggle(rule)}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
-                      rule.enabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                        rule.enabled ? 'translate-x-6' : 'translate-x-1'
+                      <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {targets.map((dest) => {
+                          const isGroup = dest.jid.endsWith('@g.us');
+                          return (
+                            <span
+                              key={dest.jid}
+                              title={dest.jid}
+                              className="inline-flex items-center gap-1.5 text-xs font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/70 px-2 py-1 rounded-md"
+                            >
+                              {isGroup ? (
+                                <Users className="w-3 h-3 text-sky-600 dark:text-sky-400 shrink-0" />
+                              ) : (
+                                <User className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              )}
+                              <span className="truncate max-w-[160px]">{dest.label}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all">
+                      {compactJidLabel(rule.sourceJid)} → {targets.length} {t.fwdTargetBadgeCount}{' '}
+                      · <span className="tabular-nums">{rule.forwardCount}</span>{' '}
+                      {t.forwardedSuffix}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-3.5 shrink-0">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={rule.enabled}
+                      aria-label={`Toggle forwarding from ${rule.sourceJid}`}
+                      disabled={busyId === rule.id}
+                      onClick={() => handleToggle(rule)}
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                        rule.enabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
                       }`}
-                    />
-                  </button>
-                  <span className="text-xs font-medium text-slate-600 dark:text-slate-400 w-9">
-                    {rule.enabled ? t.onLabel : t.offLabel}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={busyId === rule.id}
-                    onClick={() => handleDelete(rule.id)}
-                    aria-label={`Delete forwarding rule ${rule.sourceJid}`}
-                    className="p-2 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded-md transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                          rule.enabled ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400 w-9">
+                      {rule.enabled ? t.onLabel : t.offLabel}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busyId === rule.id}
+                      onClick={() => handleDelete(rule.id)}
+                      aria-label={`Delete forwarding rule ${rule.sourceJid}`}
+                      className="p-2 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded-md transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
+
+      {/* Shared 2-Tab Contacts / Groups Picker Modal */}
+      {pickerMode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4"
+          onClick={() => setPickerMode(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fwd-picker-modal-title"
+        >
+          <div
+            className="w-full max-w-xl max-h-[85vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <h3
+                  id="fwd-picker-modal-title"
+                  className="text-base font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  {pickerMode === 'source' ? t.fwdPickerTitleSource : t.fwdPickerTitleTargets}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {pickerMode === 'source' ? t.fwdPickerSubtitleSource : t.fwdPickerSubtitleTargets}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickerMode(null)}
+                aria-label={t.closeBtn}
+                className="p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 rounded-lg transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* 2 Separate Tabs: Contacts | Groups */}
+            <div className="px-5 pt-3 pb-2 border-b border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setPickerTab('contacts')}
+                  className={`min-h-[38px] px-3 py-1.5 text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-2 cursor-pointer ${
+                    pickerTab === 'contacts'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <User className="w-4 h-4 shrink-0" />
+                  <span>{t.fwdPickerContactsTab}</span>
+                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    ({contactsList.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerTab('groups')}
+                  className={`min-h-[38px] px-3 py-1.5 text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-2 cursor-pointer ${
+                    pickerTab === 'groups'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Users className="w-4 h-4 shrink-0" />
+                  <span>{t.fwdPickerGroupsTab}</span>
+                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    ({groupsList.length})
+                  </span>
+                </button>
+              </div>
+
+              {/* Search + Refresh row */}
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder={t.searchChatsPlaceholder}
+                    className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadRecentChats(true)}
+                  disabled={loadingChats}
+                  aria-label={t.recentChatsRefresh}
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingChats ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">
+                    {loadingChats ? t.recentChatsRefreshing : t.recentChatsRefresh}
+                  </span>
+                </button>
+              </div>
+
+              {pickerMode === 'targets' && draftLimitReached && (
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  {t.fwdMaxTargetsError}
+                </p>
+              )}
+            </div>
+
+            {/* Chat List */}
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 min-h-[220px]">
+              {chatsError && (
+                <div className="m-4 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 rounded-lg px-3 py-2">
+                  {chatsError}
+                </div>
+              )}
+
+              {loadingChats && recentChats.length === 0 ? (
+                <div className="px-6 py-12 text-center text-sm text-slate-500 dark:text-slate-400">
+                  {t.recentChatsRefreshing}
+                </div>
+              ) : filteredChats.length === 0 ? (
+                <div className="px-6 py-12 text-center space-y-1">
+                  <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                    {pickerTab === 'groups' ? t.fwdNoGroupsYet : t.fwdNoContactsYet}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t.recentChatsEmptyDesc}
+                  </p>
+                </div>
+              ) : (
+                filteredChats.map((chat) => {
+                  const cleanJid = normalizeJid(chat.jid);
+                  const isSourceSelected =
+                    pickerMode === 'source' && normalizedSourcePreview === cleanJid;
+                  const isTargetChecked =
+                    pickerMode === 'targets' && draftTargets.some((item) => item.jid === cleanJid);
+                  const isSameAsSource =
+                    pickerMode === 'targets' &&
+                    Boolean(normalizedSourcePreview) &&
+                    cleanJid === normalizedSourcePreview;
+                  const isDisabled =
+                    pickerMode === 'targets' &&
+                    (isSameAsSource || (!isTargetChecked && draftLimitReached));
+
+                  return (
+                    <button
+                      key={chat.jid}
+                      type="button"
+                      disabled={isDisabled}
+                      onClick={() => {
+                        if (pickerMode === 'source') {
+                          handleSelectSourceChat(chat);
+                        } else {
+                          handleToggleDraftTarget(chat);
+                        }
+                      }}
+                      className={`w-full px-5 py-3.5 text-left flex items-start gap-3 transition-colors ${
+                        isDisabled
+                          ? 'opacity-45 cursor-not-allowed'
+                          : isSourceSelected || isTargetChecked
+                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 cursor-pointer'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer'
+                      }`}
+                    >
+                      {/* Checkbox for Target mode or Icon for Source mode */}
+                      {pickerMode === 'targets' ? (
+                        <span
+                          className={`mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded border shrink-0 transition-colors ${
+                            isTargetChecked
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-600'
+                          }`}
+                        >
+                          {isTargetChecked && <Check className="w-3.5 h-3.5" strokeWidth={2.75} />}
+                        </span>
+                      ) : (
+                        <span
+                          className={`mt-0.5 inline-flex h-8 w-8 items-center justify-center rounded-full shrink-0 ${
+                            chat.isGroup
+                              ? 'bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300'
+                              : 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          {chat.isGroup ? (
+                            <Users className="w-4 h-4" />
+                          ) : (
+                            <User className="w-4 h-4" />
+                          )}
+                        </span>
+                      )}
+
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {chat.name || chat.phoneNumber || compactJidLabel(cleanJid)}
+                          </span>
+                          <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 shrink-0 tabular-nums">
+                            {formatChatTime(chat.lastMessageAtIso)}
+                          </span>
+                        </div>
+
+                        {!chat.isGroup && (
+                          <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+                            {chat.phoneNumber ? `+${chat.phoneNumber}` : compactJidLabel(cleanJid)}
+                          </p>
+                        )}
+
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {chat.lastMessage || t.recentChatsNoMessages}
+                        </p>
+                      </div>
+
+                      {pickerMode === 'source' && isSourceSelected && (
+                        <span className="mt-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white shrink-0">
+                          <Check className="w-3 h-3" strokeWidth={3} />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            {pickerMode === 'targets' ? (
+              <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+                  {draftTargets.length} / {maxTargets} {t.fwdTargetsSelectedCount}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPickerMode(null)}
+                    className="min-h-[38px] px-3.5 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors cursor-pointer"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyDraftTargets}
+                    className="min-h-[38px] px-4 py-1.5 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {t.fwdApplyTargetsBtn} ({draftTargets.length})
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPickerMode(null)}
+                  className="min-h-[36px] px-3.5 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors cursor-pointer"
+                >
+                  {t.closeBtn}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

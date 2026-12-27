@@ -30,23 +30,55 @@ const scheduledMessageSchema = z.object({
   ownerId: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
   recipientPhone: z
     .string()
-    .min(VALIDATION_LIMITS.PHONE_MIN)
-    .max(VALIDATION_LIMITS.PHONE_MAX)
-    .regex(VALIDATION_PATTERNS.PHONE_E164),
+    .min(5)
+    .max(VALIDATION_LIMITS.JID_MAX)
+    .refine(
+      (val) =>
+        VALIDATION_PATTERNS.PHONE_E164.test(val) || VALIDATION_PATTERNS.WHATSAPP_GROUP_JID.test(val),
+      { message: 'Recipient must be a valid phone number or Group JID (@g.us).' },
+    ),
+  recipientLabel: z.string().max(VALIDATION_LIMITS.LABEL_MAX).optional(),
   message: z.string().min(VALIDATION_LIMITS.MESSAGE_MIN).max(VALIDATION_LIMITS.MESSAGE_MAX),
   scheduledForIso: z.string().min(10).max(VALIDATION_LIMITS.ISO_MAX),
   status: z.enum(['pending', 'sent', 'failed', 'cancelled']),
 });
 
-const autoReplySchema = z.object({
-  id: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
-  ownerId: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
-  keyword: z.string().min(VALIDATION_LIMITS.KEYWORD_MIN).max(VALIDATION_LIMITS.KEYWORD_MAX),
-  matchType: z.enum(['exact', 'contains']),
-  replyMessage: z.string().min(VALIDATION_LIMITS.MESSAGE_MIN).max(VALIDATION_LIMITS.MESSAGE_MAX),
-  enabled: z.boolean(),
-  triggerCount: z.number().min(0).max(1_000_000),
-});
+const autoReplySchema = z
+  .object({
+    id: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
+    ownerId: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
+    keyword: z.string().max(VALIDATION_LIMITS.KEYWORD_MAX),
+    matchType: z.enum(['exact', 'contains']),
+    replyMessage: z.string().max(VALIDATION_LIMITS.MESSAGE_MAX),
+    enabled: z.boolean(),
+    triggerCount: z.number().min(0).max(1_000_000),
+    targetType: z.enum(['all', 'contact', 'group', 'group_member']).optional(),
+    targetJid: z
+      .string()
+      .max(VALIDATION_LIMITS.JID_MAX)
+      .refine((v) => v === '' || VALIDATION_PATTERNS.WHATSAPP_JID.test(v), {
+        message: 'Invalid target JID.',
+      })
+      .optional(),
+    targetLabel: z.string().max(VALIDATION_LIMITS.LABEL_MAX).optional(),
+    targetMemberJid: z
+      .string()
+      .max(VALIDATION_LIMITS.JID_MAX)
+      .refine((v) => v === '' || VALIDATION_PATTERNS.WHATSAPP_MEMBER_TARGET.test(v), {
+        message: 'Invalid member phone or JID.',
+      })
+      .optional(),
+    targetMemberLabel: z.string().max(VALIDATION_LIMITS.LABEL_MAX).optional(),
+    actionType: z.enum(['reply', 'react']).optional(),
+    reactionEmoji: z.string().max(VALIDATION_LIMITS.EMOJI_MAX).optional(),
+  })
+  .refine(
+    (data) =>
+      (data.actionType || 'reply') === 'react'
+        ? Boolean((data.reactionEmoji || '').trim())
+        : data.keyword.trim().length > 0 && data.replyMessage.trim().length > 0,
+    { message: 'Reply rules require keyword and message; react rules require an emoji.' },
+  );
 
 const autoForwardSchema = z.object({
   id: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
@@ -63,6 +95,21 @@ const autoForwardSchema = z.object({
     .max(VALIDATION_LIMITS.JID_MAX)
     .regex(VALIDATION_PATTERNS.WHATSAPP_JID),
   targetLabel: z.string().max(VALIDATION_LIMITS.LABEL_MAX),
+  targetJids: z
+    .array(
+      z
+        .string()
+        .min(VALIDATION_LIMITS.JID_MIN)
+        .max(VALIDATION_LIMITS.JID_MAX)
+        .regex(VALIDATION_PATTERNS.WHATSAPP_JID),
+    )
+    .min(1)
+    .max(VALIDATION_LIMITS.MAX_FORWARD_TARGETS)
+    .optional(),
+  targetLabels: z
+    .array(z.string().max(VALIDATION_LIMITS.LABEL_MAX))
+    .max(VALIDATION_LIMITS.MAX_FORWARD_TARGETS)
+    .optional(),
   enabled: z.boolean(),
   forwardCount: z.number().min(0).max(1_000_000),
 });
@@ -157,10 +204,27 @@ async function bootstrap(): Promise<void> {
     res.json(baileysManager.getStatusPayload(uid));
   });
 
-  // Protected recent chats & participating groups for the Auto-Forward JID picker (isolated per UID)
+  // Protected recent chats & participating groups for the JID pickers (isolated per UID)
   app.get('/api/whatsapp/recent-chats', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
     const uid = req.user!.uid;
     res.json({ chats: baileysManager.getRecentChats(uid) });
+  });
+
+  // Protected group participants list for Specific Member in Group rules (isolated per UID)
+  app.get('/api/whatsapp/group-participants', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const groupJid = typeof req.query.groupJid === 'string' ? req.query.groupJid.trim() : '';
+    if (!VALIDATION_PATTERNS.WHATSAPP_GROUP_JID.test(groupJid)) {
+      res.status(400).json({ error: 'Provide a valid WhatsApp Group JID (@g.us).' });
+      return;
+    }
+    try {
+      const participants = await baileysManager.getGroupParticipants(req.user!.uid, groupJid);
+      res.json({ participants });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to load group participants right now.',
+      });
+    }
   });
 
   // Generate 8-digit pairing code (no QR scan required)

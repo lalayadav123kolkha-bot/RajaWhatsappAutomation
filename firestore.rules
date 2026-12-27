@@ -43,6 +43,22 @@ service cloud.firestore {
       return jid is string && jid.size() >= 5 && jid.size() <= 100 && jid.matches('^[0-9a-zA-Z._\\-]+@(s\\.whatsapp\\.net|g\\.us)$');
     }
 
+    function isValidGroupJid(jid) {
+      return jid is string && jid.size() >= 5 && jid.size() <= 100 && jid.matches('^[0-9a-zA-Z._\\-]+@g\\.us$');
+    }
+
+    function isValidRecipient(recipient) {
+      return isValidPhone(recipient) || isValidGroupJid(recipient);
+    }
+
+    function isValidMemberTarget(member) {
+      return member is string && member.size() <= 100 && (
+        member == ''
+        || member.matches('^\\+?[0-9]{7,15}$')
+        || member.matches('^[0-9a-zA-Z._\\-]+@(s\\.whatsapp\\.net|lid)$')
+      );
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
@@ -55,9 +71,10 @@ service cloud.firestore {
 
     function isValidScheduledMessage(data, userId) {
       return data.keys().hasAll(['ownerId', 'recipientPhone', 'message', 'scheduledForIso', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'recipientPhone', 'message', 'scheduledForIso', 'status', 'lastError', 'sentAtIso', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'recipientPhone', 'recipientLabel', 'message', 'scheduledForIso', 'status', 'lastError', 'sentAtIso', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
-        && isValidPhone(data.recipientPhone)
+        && isValidRecipient(data.recipientPhone)
+        && (!('recipientLabel' in data) || (data.recipientLabel is string && data.recipientLabel.size() <= 80))
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 1500
         && data.scheduledForIso is string && data.scheduledForIso.size() >= 10 && data.scheduledForIso.size() <= 40
         && data.status in ['pending', 'sent', 'failed', 'cancelled']
@@ -68,26 +85,89 @@ service cloud.firestore {
     }
 
     function isValidAutoReply(data, userId) {
+      let action = ('actionType' in data) ? data.actionType : 'reply';
+      let target = ('targetType' in data) ? data.targetType : 'all';
       return data.keys().hasAll(['ownerId', 'keyword', 'matchType', 'replyMessage', 'enabled', 'triggerCount', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'keyword', 'matchType', 'replyMessage', 'enabled', 'triggerCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'keyword',
+          'matchType',
+          'replyMessage',
+          'targetType',
+          'targetJid',
+          'targetLabel',
+          'targetMemberJid',
+          'targetMemberLabel',
+          'actionType',
+          'reactionEmoji',
+          'enabled',
+          'triggerCount',
+          'createdAt',
+          'updatedAt'
+        ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
-        && data.keyword is string && data.keyword.size() >= 1 && data.keyword.size() <= 120
         && data.matchType in ['exact', 'contains']
-        && data.replyMessage is string && data.replyMessage.size() >= 1 && data.replyMessage.size() <= 1500
+        && action in ['reply', 'react']
+        && target in ['all', 'contact', 'group', 'group_member']
+        && (
+          (action == 'reply'
+            && data.keyword is string && data.keyword.size() >= 1 && data.keyword.size() <= 120
+            && data.replyMessage is string && data.replyMessage.size() >= 1 && data.replyMessage.size() <= 1500)
+          || (action == 'react'
+            && data.keyword is string && data.keyword.size() <= 120
+            && data.replyMessage is string && data.replyMessage.size() <= 1500
+            && ('reactionEmoji' in data) && data.reactionEmoji is string && data.reactionEmoji.size() >= 1 && data.reactionEmoji.size() <= 16)
+        )
+        && (!('reactionEmoji' in data) || (data.reactionEmoji is string && data.reactionEmoji.size() <= 16))
+        && (!('targetLabel' in data) || (data.targetLabel is string && data.targetLabel.size() <= 80))
+        && (!('targetMemberLabel' in data) || (data.targetMemberLabel is string && data.targetMemberLabel.size() <= 80))
+        && (!('targetJid' in data) || data.targetJid == '' || isValidJid(data.targetJid))
+        && (!('targetMemberJid' in data) || isValidMemberTarget(data.targetMemberJid))
+        && (
+          target == 'all'
+          || (target == 'contact' && ('targetJid' in data) && isValidJid(data.targetJid))
+          || (target == 'group' && ('targetJid' in data) && isValidGroupJid(data.targetJid))
+          || (target == 'group_member'
+            && ('targetJid' in data) && isValidGroupJid(data.targetJid)
+            && ('targetMemberJid' in data) && data.targetMemberJid.size() >= 5 && isValidMemberTarget(data.targetMemberJid))
+        )
         && data.enabled is bool
         && data.triggerCount is number && data.triggerCount >= 0 && data.triggerCount <= 1000000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidTargetJidList(list) {
+      return list is list
+        && list.size() >= 1
+        && list.size() <= 5
+        && isValidJid(list[0])
+        && (list.size() < 2 || isValidJid(list[1]))
+        && (list.size() < 3 || isValidJid(list[2]))
+        && (list.size() < 4 || isValidJid(list[3]))
+        && (list.size() < 5 || isValidJid(list[4]));
+    }
+
+    function isValidTargetLabelList(list) {
+      return list is list
+        && list.size() <= 5
+        && (list.size() < 1 || (list[0] is string && list[0].size() <= 80))
+        && (list.size() < 2 || (list[1] is string && list[1].size() <= 80))
+        && (list.size() < 3 || (list[2] is string && list[2].size() <= 80))
+        && (list.size() < 4 || (list[3] is string && list[3].size() <= 80))
+        && (list.size() < 5 || (list[4] is string && list[4].size() <= 80));
+    }
+
     function isValidAutoForward(data, userId) {
       return data.keys().hasAll(['ownerId', 'sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'enabled', 'forwardCount', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'enabled', 'forwardCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'targetJids', 'targetLabels', 'enabled', 'forwardCount', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && isValidJid(data.sourceJid)
         && data.sourceLabel is string && data.sourceLabel.size() <= 80
         && isValidJid(data.targetJid)
         && data.targetLabel is string && data.targetLabel.size() <= 80
+        && (!('targetJids' in data) || isValidTargetJidList(data.targetJids))
+        && (!('targetLabels' in data) || isValidTargetLabelList(data.targetLabels))
         && data.enabled is bool
         && data.forwardCount is number && data.forwardCount >= 0 && data.forwardCount <= 1000000
         && data.createdAt is timestamp
@@ -164,12 +244,12 @@ service cloud.firestore {
             (incoming().status in ['sent', 'failed', 'cancelled']
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastError', 'sentAtIso', 'updatedAt']))
             || (incoming().status == 'pending'
-              && incoming().diff(existing()).affectedKeys().hasOnly(['recipientPhone', 'message', 'scheduledForIso', 'updatedAt']))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['recipientPhone', 'recipientLabel', 'message', 'scheduledForIso', 'updatedAt']))
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(messageId);
       }
 
-      // Keyword auto-reply rules
+      // Per-rule auto-reply rules (independent target & action)
       match /autoReplies/{ruleId} {
         allow get: if isOwner(userId) && isValidId(ruleId);
         allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
@@ -188,7 +268,20 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
-            || incoming().diff(existing()).affectedKeys().hasOnly(['keyword', 'matchType', 'replyMessage', 'enabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'keyword',
+              'matchType',
+              'replyMessage',
+              'targetType',
+              'targetJid',
+              'targetLabel',
+              'targetMemberJid',
+              'targetMemberLabel',
+              'actionType',
+              'reactionEmoji',
+              'enabled',
+              'updatedAt'
+            ])
             || incoming().diff(existing()).affectedKeys().hasOnly(['triggerCount', 'updatedAt'])
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(ruleId);
@@ -213,7 +306,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
-            || incoming().diff(existing()).affectedKeys().hasOnly(['sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'enabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'targetJids', 'targetLabels', 'enabled', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['forwardCount', 'updatedAt'])
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(ruleId);

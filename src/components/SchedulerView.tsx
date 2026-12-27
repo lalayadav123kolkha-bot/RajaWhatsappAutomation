@@ -1,10 +1,22 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Trash2, UserCheck, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  CalendarClock,
+  MessageSquareText,
+  RefreshCw,
+  Search,
+  Trash2,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { api } from '../lib/api';
 import type { Translations } from '../i18n/translations';
 import {
-  normalizePhoneForStorage,
+  isGroupJid,
+  isValidScheduledRecipient,
+  normalizeScheduledRecipient,
   VALIDATION_LIMITS,
-  VALIDATION_PATTERNS,
+  type RecentChatRecord,
   type ScheduledMessageRecord,
   type ScheduledStatus,
 } from '../shared/validation';
@@ -14,7 +26,12 @@ interface SchedulerViewProps {
   isConnected: boolean;
   ownPhoneNumber: string;
   t: Translations;
-  onCreate: (input: { recipientPhone: string; message: string; scheduledForIso: string }) => Promise<void>;
+  onCreate: (input: {
+    recipientPhone: string;
+    recipientLabel?: string;
+    message: string;
+    scheduledForIso: string;
+  }) => Promise<void>;
   onCancel: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
@@ -35,49 +52,86 @@ function defaultDateTimeLocal(): string {
 }
 
 function getRecipientValidationError(raw: string, t: Translations): string {
-  if (!raw) return '';
-  if (/[,;\n\r\t]/.test(raw)) return t.errNoCommas;
-  if (/\s/.test(raw)) return t.errNoSpaces;
-  if ((raw.match(/\+/g) || []).length > 1 || (raw.includes('+') && !raw.startsWith('+'))) {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/[,;\n\r\t]/.test(trimmed)) return t.errNoCommas;
+  if (/\s/.test(trimmed)) return t.errNoSpaces;
+  if (trimmed.endsWith('@g.us')) {
+    return isGroupJid(trimmed) ? '' : t.errInvalidPhoneOrGroup;
+  }
+  if (trimmed.includes('@')) {
+    return t.errInvalidPhoneOrGroup;
+  }
+  if ((trimmed.match(/\+/g) || []).length > 1 || (trimmed.includes('+') && !trimmed.startsWith('+'))) {
     return t.errSinglePlus;
   }
-  if (/[^0-9+]/.test(raw)) return t.errDigitsOnly;
+  if (/[^0-9+]/.test(trimmed)) return t.errDigitsOnly;
   return '';
 }
 
 export function SchedulerView({
   messages,
-  isConnected,
   ownPhoneNumber,
   t,
   onCreate,
   onCancel,
   onDelete,
 }: SchedulerViewProps) {
-  const [phone, setPhone] = useState('');
-  const [sendToSelf, setSendToSelf] = useState(false);
+  const [recipientInput, setRecipientInput] = useState('');
+  const [recipientLabel, setRecipientLabel] = useState('');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [targetNormalized, setTargetNormalized] = useState('');
+  const [targetDisplayLabel, setTargetDisplayLabel] = useState('');
   const [message, setMessage] = useState('');
   const [scheduledLocal, setScheduledLocal] = useState(defaultDateTimeLocal);
   const [filter, setFilter] = useState<'all' | ScheduledStatus>('all');
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState('');
-  const [error, setError] = useState('');
+  const [phoneError, setPhoneError] = useState('');
+  const [modalError, setModalError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const canSendToSelf = isConnected && Boolean(ownPhoneNumber);
-
-  useEffect(() => {
-    if (sendToSelf && canSendToSelf) {
-      setPhone(ownPhoneNumber.replace(/\s+/g, ''));
-    } else if (sendToSelf && !canSendToSelf) {
-      setSendToSelf(false);
-    }
-  }, [sendToSelf, canSendToSelf, ownPhoneNumber]);
+  // Quick-picker state (Recent Chats & Groups)
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [recentChats, setRecentChats] = useState<RecentChatRecord[]>([]);
+  const [loadingChats, setLoadingChats] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerFilter, setPickerFilter] = useState<'all' | 'group' | 'direct'>('all');
 
   const inlineRecipientError = useMemo(
-    () => (sendToSelf ? '' : getRecipientValidationError(phone, t)),
-    [phone, sendToSelf, t],
+    () => getRecipientValidationError(recipientInput, t),
+    [recipientInput, t],
   );
+
+  const loadRecentChats = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setLoadingChats(true);
+    try {
+      const { chats } = await api.getRecentChats();
+      setRecentChats(chats);
+    } catch {
+      // Non-blocking fallback
+    } finally {
+      if (showSpinner) setLoadingChats(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRecentChats(false);
+  }, [loadRecentChats]);
+
+  const filteredChats = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    return recentChats.filter((chat) => {
+      if (pickerFilter === 'group' && !chat.isGroup) return false;
+      if (pickerFilter === 'direct' && chat.isGroup) return false;
+      if (!q) return true;
+      return (
+        chat.name.toLowerCase().includes(q) ||
+        chat.jid.toLowerCase().includes(q) ||
+        chat.phoneNumber.toLowerCase().includes(q)
+      );
+    });
+  }, [recentChats, pickerSearch, pickerFilter]);
 
   const filtered = useMemo(() => {
     const sorted = [...messages].sort(
@@ -95,65 +149,112 @@ export function SchedulerView({
     cancelled: t.filterCancelled,
   };
 
-  function handleToggleSelf() {
-    setError('');
-    if (!canSendToSelf) return;
-    if (!sendToSelf) {
-      setSendToSelf(true);
-      setPhone(ownPhoneNumber.replace(/\s+/g, ''));
+  useEffect(() => {
+    if (!modalOpen && !pickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (modalOpen && !submitting) {
+          setModalOpen(false);
+          setModalError('');
+        } else if (pickerOpen) {
+          setPickerOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, pickerOpen, submitting]);
+
+  function handleSelectRecentChat(chat: RecentChatRecord) {
+    setPhoneError('');
+    setNotice('');
+    if (chat.isGroup) {
+      setRecipientInput(chat.jid);
+      setRecipientLabel(chat.name.slice(0, VALIDATION_LIMITS.LABEL_MAX));
     } else {
-      setSendToSelf(false);
-      setPhone('');
+      const value = chat.phoneNumber || `+${chat.jid.split('@')[0]}`;
+      setRecipientInput(value);
+      setRecipientLabel(chat.name.slice(0, VALIDATION_LIMITS.LABEL_MAX));
     }
+    setPickerOpen(false);
   }
 
-  async function handleSubmit(e: FormEvent) {
+  function handleOpenOverlay(e: FormEvent) {
     e.preventDefault();
-    setError('');
+    setPhoneError('');
     setNotice('');
 
-    const rawCandidate = sendToSelf ? ownPhoneNumber.replace(/\s+/g, '') : phone;
-    const formatErr = getRecipientValidationError(rawCandidate, t);
+    const formatErr = getRecipientValidationError(recipientInput, t);
     if (formatErr) {
-      setError(formatErr);
+      setPhoneError(formatErr);
       return;
     }
 
-    const normalized = normalizePhoneForStorage(rawCandidate);
-    if (!VALIDATION_PATTERNS.PHONE_E164.test(normalized)) {
-      setError(t.errInvalidPhone);
+    const normalized = normalizeScheduledRecipient(recipientInput);
+    if (!isValidScheduledRecipient(normalized)) {
+      setPhoneError(t.errInvalidPhoneOrGroup);
       return;
     }
+
+    const label = recipientLabel.trim() || (isGroupJid(normalized) ? `Group ${normalized.split('@')[0].slice(-6)}` : '');
+    setTargetNormalized(normalized);
+    setTargetDisplayLabel(label);
+    setScheduledLocal(defaultDateTimeLocal());
+    setMessage('');
+    setModalError('');
+    setModalOpen(true);
+  }
+
+  function handleCloseModal() {
+    if (submitting) return;
+    setModalOpen(false);
+    setModalError('');
+  }
+
+  async function handleSubmitSchedule(e: FormEvent) {
+    e.preventDefault();
+    setModalError('');
+    setNotice('');
 
     const trimmedMsg = message.trim();
     if (!trimmedMsg || trimmedMsg.length > VALIDATION_LIMITS.MESSAGE_MAX) {
-      setError(t.errMessageLength);
+      setModalError(t.errMessageLength);
       return;
     }
 
     const parsedDate = new Date(scheduledLocal);
     if (Number.isNaN(parsedDate.getTime())) {
-      setError(t.errInvalidDate);
+      setModalError(t.errInvalidDate);
       return;
     }
     if (parsedDate.getTime() < Date.now() - 30_000) {
-      setError(t.errFutureDate);
+      setModalError(t.errFutureDate);
       return;
     }
+
+    const isSelf =
+      ownPhoneNumber &&
+      !isGroupJid(targetNormalized) &&
+      targetNormalized === ownPhoneNumber.replace(/\s+/g, '');
 
     setSubmitting(true);
     try {
       await onCreate({
-        recipientPhone: normalized,
+        recipientPhone: targetNormalized,
+        recipientLabel: targetDisplayLabel.slice(0, VALIDATION_LIMITS.LABEL_MAX) || undefined,
         message: trimmedMsg,
         scheduledForIso: parsedDate.toISOString(),
       });
-      if (!sendToSelf) setPhone('');
+      setModalOpen(false);
+      setRecipientInput('');
+      setRecipientLabel('');
+      setTargetNormalized('');
+      setTargetDisplayLabel('');
       setMessage('');
       setScheduledLocal(defaultDateTimeLocal());
-      setNotice(sendToSelf ? t.selfSaved : t.schedSaved);
+      setNotice(isSelf ? t.selfSaved : t.schedSaved);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save scheduled message.');
+      setModalError(err instanceof Error ? err.message : 'Unable to save scheduled message.');
     } finally {
       setSubmitting(false);
     }
@@ -161,11 +262,11 @@ export function SchedulerView({
 
   async function handleCancel(id: string) {
     setBusyId(id);
-    setError('');
+    setPhoneError('');
     try {
       await onCancel(id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to cancel message.');
+      setPhoneError(err instanceof Error ? err.message : 'Unable to cancel message.');
     } finally {
       setBusyId('');
     }
@@ -173,148 +274,98 @@ export function SchedulerView({
 
   async function handleDelete(id: string) {
     setBusyId(id);
-    setError('');
+    setPhoneError('');
     try {
       await onDelete(id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete message.');
+      setPhoneError(err instanceof Error ? err.message : 'Unable to delete message.');
     } finally {
       setBusyId('');
     }
   }
 
+  const isTargetGroup = isGroupJid(recipientInput);
+
   return (
     <div className="space-y-6">
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+      {/* Clean Minimal Top Card — Phone Number OR Group JID + Quick Picker + Overlay Trigger */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
               {t.schedHeading}
             </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              {t.schedSub}
-            </p>
+            <p className="text-sm text-slate-600 dark:text-slate-400">{t.schedSub}</p>
           </div>
           <button
             type="button"
-            disabled={!canSendToSelf}
-            onClick={handleToggleSelf}
-            title={t.sendToMyselfHint}
-            className={`min-h-[40px] px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-              sendToSelf
-                ? 'bg-emerald-700 dark:bg-emerald-600 border-emerald-700 dark:border-emerald-600 text-white'
-                : 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
+            onClick={() => {
+              setPickerSearch('');
+              setPickerOpen(true);
+              void loadRecentChats(true);
+            }}
+            className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <UserCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>{sendToSelf ? t.sendingToMyself : t.sendToMyself}</span>
+            <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>{t.pickChatBtn}</span>
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="sched-phone"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                {t.recipientLabel}
-              </label>
-              <input
-                id="sched-phone"
-                type="tel"
-                inputMode="tel"
-                required
-                readOnly={sendToSelf}
-                value={phone}
-                onChange={(e) => {
-                  setSendToSelf(false);
-                  setPhone(e.target.value);
-                  if (error) setError('');
-                }}
-                placeholder="+919876543210"
-                aria-invalid={Boolean(inlineRecipientError)}
-                className={`w-full min-h-[44px] px-3.5 py-2 text-sm font-mono rounded-lg border outline-none transition-colors ${
-                  sendToSelf
-                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                    : inlineRecipientError
-                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border-red-500'
-                      : 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border-slate-300 dark:border-slate-700 focus:border-emerald-600 dark:focus:border-emerald-500'
-                }`}
-              />
-              {inlineRecipientError ? (
-                <p className="text-xs text-red-600 dark:text-red-400 leading-snug">
-                  {inlineRecipientError}
-                </p>
-              ) : (
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
-                  {t.recipientHelper}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="sched-time"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                {t.dateTimeLabel}
-              </label>
-              <input
-                id="sched-time"
-                type="datetime-local"
-                required
-                value={scheduledLocal}
-                onChange={(e) => setScheduledLocal(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-sm">
-              <label
-                htmlFor="sched-message"
-                className="font-medium text-slate-700 dark:text-slate-300"
-              >
-                {t.messageTextLabel}
-              </label>
-              <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                {message.length} / {VALIDATION_LIMITS.MESSAGE_MAX}
-              </span>
-            </div>
-            <textarea
-              id="sched-message"
+        <form onSubmit={handleOpenOverlay} className="space-y-2">
+          <label
+            htmlFor="sched-phone"
+            className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+          >
+            {t.recipientPhoneOrGroupLabel}
+          </label>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <input
+              id="sched-phone"
+              type="text"
               required
-              rows={3}
-              maxLength={VALIDATION_LIMITS.MESSAGE_MAX}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder={sendToSelf ? t.selfPlaceholder : t.messagePlaceholder}
-              className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none resize-y"
+              value={recipientInput}
+              onChange={(e) => {
+                setRecipientInput(e.target.value);
+                setRecipientLabel('');
+                if (phoneError) setPhoneError('');
+                if (notice) setNotice('');
+              }}
+              placeholder="+919876543210 or 1203630...@g.us"
+              aria-invalid={Boolean(inlineRecipientError || phoneError)}
+              className={`flex-1 min-h-[44px] px-3.5 py-2 text-sm font-mono rounded-lg border outline-none transition-colors bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${
+                inlineRecipientError || phoneError
+                  ? 'border-red-500'
+                  : 'border-slate-300 dark:border-slate-700 focus:border-emerald-600 dark:focus:border-emerald-500'
+              }`}
             />
-          </div>
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-            <p className="text-xs text-slate-500 dark:text-slate-400">{t.antiBanNote}</p>
             <button
               type="submit"
-              disabled={submitting || Boolean(inlineRecipientError)}
-              className="min-h-[44px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              disabled={Boolean(inlineRecipientError)}
+              className="min-h-[44px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {submitting ? t.schedulingBtn : t.scheduleBtn}
+              <CalendarClock className="w-4 h-4 shrink-0" />
+              <span>{t.setTimeAndMessageBtn}</span>
             </button>
           </div>
+          {recipientLabel && !inlineRecipientError && (
+            <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium inline-flex items-center gap-1.5">
+              {isTargetGroup ? <Users className="w-3.5 h-3.5" /> : <MessageSquareText className="w-3.5 h-3.5" />}
+              <span>
+                {isTargetGroup ? t.groupBadge : t.contactBadge}: {recipientLabel}
+              </span>
+            </p>
+          )}
+          {inlineRecipientError || phoneError ? (
+            <p role="alert" className="text-xs text-red-600 dark:text-red-400 leading-snug pt-0.5">
+              {inlineRecipientError || phoneError}
+            </p>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug pt-0.5">
+              {t.recipientPhoneOrGroupHelper}
+            </p>
+          )}
         </form>
 
-        {error && (
-          <div
-            role="alert"
-            className="text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 rounded-lg px-3.5 py-2.5"
-          >
-            {error}
-          </div>
-        )}
         {notice && (
           <div className="text-sm text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 rounded-lg px-3.5 py-2.5">
             {notice}
@@ -322,6 +373,7 @@ export function SchedulerView({
         )}
       </section>
 
+      {/* Scheduled Queue List */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -368,20 +420,39 @@ export function SchedulerView({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                 {filtered.map((item) => {
+                  const rowIsGroup = isGroupJid(item.recipientPhone);
                   const isSelf =
-                    ownPhoneNumber && item.recipientPhone === ownPhoneNumber.replace(/\s+/g, '');
+                    ownPhoneNumber &&
+                    !rowIsGroup &&
+                    item.recipientPhone === ownPhoneNumber.replace(/\s+/g, '');
                   return (
                     <tr
                       key={item.id}
                       className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                     >
-                      <td className="py-3.5 px-5 sm:px-6 font-mono text-xs text-slate-900 dark:text-slate-100 whitespace-nowrap tabular-nums">
-                        {item.recipientPhone}
-                        {isSelf && (
-                          <span className="ml-1.5 font-sans text-xs text-emerald-700 dark:text-emerald-400">
-                            · {t.youLabel}
+                      <td className="py-3.5 px-5 sm:px-6 whitespace-nowrap">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="text-xs font-medium text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+                            {rowIsGroup ? (
+                              <Users className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            ) : (
+                              <MessageSquareText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            )}
+                            <span>
+                              {item.recipientLabel || (rowIsGroup ? t.groupBadge : item.recipientPhone)}
+                            </span>
+                            {isSelf && (
+                              <span className="font-sans text-xs text-emerald-700 dark:text-emerald-400">
+                                · {t.youLabel}
+                              </span>
+                            )}
                           </span>
-                        )}
+                          {(item.recipientLabel || rowIsGroup) && (
+                            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              {item.recipientPhone}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 max-w-[220px]">
                         <p className="text-slate-800 dark:text-slate-200 truncate">{item.message}</p>
@@ -431,6 +502,244 @@ export function SchedulerView({
           </div>
         )}
       </section>
+
+      {/* Quick Picker Modal — Recent Chats & WhatsApp Groups */}
+      {pickerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          onClick={() => setPickerOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sched-picker-title"
+        >
+          <div
+            className="w-full max-w-lg max-h-[85vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <h3
+                id="sched-picker-title"
+                className="text-base font-semibold text-slate-900 dark:text-slate-100"
+              >
+                {t.pickChatModalTitle}
+              </h3>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadRecentChats(true)}
+                  disabled={loadingChats}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingChats ? 'animate-spin' : ''}`} />
+                  <span>{t.recentChatsRefresh}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  aria-label={t.closeBtn}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={pickerSearch}
+                  onChange={(e) => setPickerSearch(e.target.value)}
+                  placeholder={t.searchChatsPlaceholder}
+                  className="w-full min-h-[40px] pl-9 pr-3 py-1.5 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
+                {(
+                  [
+                    { key: 'all', label: t.allFilter },
+                    { key: 'group', label: t.groupsFilter },
+                    { key: 'direct', label: t.contactsFilter },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setPickerFilter(item.key)}
+                    className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                      pickerFilter === item.key
+                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredChats.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                  {t.noRecentChatsPicker}
+                </div>
+              ) : (
+                filteredChats.map((chat) => (
+                  <button
+                    key={chat.jid}
+                    type="button"
+                    onClick={() => handleSelectRecentChat(chat)}
+                    className="w-full px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                        {chat.isGroup ? (
+                          <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <MessageSquareText className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {chat.name}
+                        </p>
+                        <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+                          {chat.isGroup ? chat.jid : chat.phoneNumber || chat.jid}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0">
+                      {chat.isGroup ? t.groupBadge : t.contactBadge}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Schedule Date, Time & Message Overlay Modal */}
+      {modalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          onClick={handleCloseModal}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sched-modal-title"
+        >
+          <div
+            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <h3
+                  id="sched-modal-title"
+                  className="text-base font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  {t.scheduleModalTitle}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {t.targetNumberLabel}:{' '}
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    {targetDisplayLabel || targetNormalized}
+                  </span>
+                  {targetDisplayLabel && (
+                    <span className="ml-1.5 font-mono text-[11px] text-slate-400">
+                      ({targetNormalized})
+                    </span>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                disabled={submitting}
+                aria-label={t.closeBtn}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitSchedule} className="p-5 sm:p-6 space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="sched-modal-time"
+                  className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                >
+                  {t.dateTimeLabel}
+                </label>
+                <input
+                  id="sched-modal-time"
+                  type="datetime-local"
+                  required
+                  value={scheduledLocal}
+                  onChange={(e) => setScheduledLocal(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-sm">
+                  <label
+                    htmlFor="sched-modal-message"
+                    className="font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {t.messageTextLabel}
+                  </label>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    {message.length} / {VALIDATION_LIMITS.MESSAGE_MAX}
+                  </span>
+                </div>
+                <textarea
+                  id="sched-modal-message"
+                  required
+                  autoFocus
+                  rows={4}
+                  maxLength={VALIDATION_LIMITS.MESSAGE_MAX}
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder={t.messagePlaceholder}
+                  className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none resize-y"
+                />
+              </div>
+
+              <p className="text-xs text-slate-500 dark:text-slate-400">{t.antiBanNote}</p>
+
+              {modalError && (
+                <div
+                  role="alert"
+                  className="text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 rounded-lg px-3.5 py-2.5"
+                >
+                  {modalError}
+                </div>
+              )}
+
+              <div className="pt-2 flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleCloseModal}
+                  className="min-h-[42px] px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="min-h-[42px] px-5 py-2 bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {submitting ? t.schedulingBtn : t.scheduleAddBtn}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

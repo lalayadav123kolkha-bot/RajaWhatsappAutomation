@@ -228,6 +228,95 @@ export interface Translations {
   targetListLimitError: string;
   invalidTargetJidError: string;
   aiNeedsFieldsWarning: string;
+
+  // Scheduler Overlay & Multi-Keyword & Compact AI Modal
+  setTimeAndMessageBtn: string;
+  scheduleModalTitle: string;
+  targetNumberLabel: string;
+  scheduleAddBtn: string;
+  keywordMultiHint: string;
+  matchesAnyPreview: string;
+  errKeywordEmpty: string;
+  addAiBtn: string;
+  aiActiveBadge: string;
+  closeBtn: string;
+  saveAiBtn: string;
+
+  // Schedule Group Picker & Per-Rule Auto-Reply Builder
+  pickChatBtn: string;
+  pickChatModalTitle: string;
+  recipientPhoneOrGroupLabel: string;
+  recipientPhoneOrGroupHelper: string;
+  errInvalidPhoneOrGroup: string;
+  groupBadge: string;
+  contactBadge: string;
+  noRecentChatsPicker: string;
+  searchChatsPlaceholder: string;
+  partATargetHeading: string;
+  partBActionHeading: string;
+  targetAllChats: string;
+  targetAllChatsDesc: string;
+  targetSpecificContact: string;
+  targetSpecificGroup: string;
+  targetGroupMember: string;
+  selectGroupLabel: string;
+  selectContactLabel: string;
+  selectMemberLabel: string;
+  loadParticipantsBtn: string;
+  loadingParticipants: string;
+  noParticipantsHint: string;
+  orEnterPhoneManual: string;
+  actionKeywordReply: string;
+  actionAutoReact: string;
+  reactAnyMessageHint: string;
+  chooseReactionEmoji: string;
+  badgeAllChats: string;
+  badgeContact: string;
+  badgeGroup: string;
+  badgeMemberIn: string;
+  badgeReact: string;
+  badgeKeywordReply: string;
+  errPickContact: string;
+  errPickGroup: string;
+  errPickMember: string;
+  createRuleBtn: string;
+  adminBadge: string;
+  cooldownCompactLabel: string;
+  allFilter: string;
+  groupsFilter: string;
+  contactsFilter: string;
+  changeLabel: string;
+  selectedLabel: string;
+
+  // Auto-Forward 2-Step Redesign & Multi-Target Picker
+  fwdStep1Heading: string;
+  fwdSourceFieldLabel: string;
+  fwdSourcePlaceholder: string;
+  fwdStep2Heading: string;
+  fwdTargetSectionLabel: string;
+  fwdSelectFromRecentBtn: string;
+  fwdMaxTargetsBadge: string;
+  fwdPickerContactsTab: string;
+  fwdPickerGroupsTab: string;
+  fwdPickerTitleSource: string;
+  fwdPickerTitleTargets: string;
+  fwdPickerSubtitleSource: string;
+  fwdPickerSubtitleTargets: string;
+  fwdApplyTargetsBtn: string;
+  fwdMaxTargetsError: string;
+  fwdManualTargetPlaceholder: string;
+  fwdManualTargetLabelPlaceholder: string;
+  fwdAddManualTargetBtn: string;
+  fwdErrNoTargets: string;
+  fwdErrTargetMatchesSource: string;
+  fwdErrDuplicateTarget: string;
+  fwdTargetsSelectedCount: string;
+  fwdNoContactsYet: string;
+  fwdNoGroupsYet: string;
+  fwdClearSource: string;
+  fwdLimitReachedHint: string;
+  fwdRoutesEmptyDesc: string;
+  fwdTargetBadgeCount: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -343,8 +432,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
 
     replyHeading: 'Create keyword auto-reply',
     replySub: 'Replies automatically with a natural 2–4s typing pause when a keyword matches.',
-    keywordLabel: 'Trigger keyword',
-    keywordPlaceholder: 'e.g. price, hours, booking',
+    keywordLabel: 'Trigger keyword(s)',
+    keywordPlaceholder: 'e.g. hi, hello, hii',
     matchTypeLabel: 'Match type',
     matchContains: 'Contains',
     matchExact: 'Exact',
@@ -449,6 +538,92 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     targetListLimitError: 'You can add up to 50 contacts or groups per list.',
     invalidTargetJidError: 'Enter a valid phone number or Group JID (@s.whatsapp.net or @g.us).',
     aiNeedsFieldsWarning: 'Add both your Gemini API key and Knowledge Base text for AI replies to respond.',
+
+    setTimeAndMessageBtn: 'Set Time & Message',
+    scheduleModalTitle: 'Schedule Message',
+    targetNumberLabel: 'Target number',
+    scheduleAddBtn: 'Schedule Message (Add)',
+    keywordMultiHint: 'Tip: Separate multiple words with commas (e.g., hi, hello, hii)',
+    matchesAnyPreview: 'Matches any of:',
+    errKeywordEmpty: 'Enter at least one keyword (comma-separated for multiple words).',
+    addAiBtn: 'Add AI for Auto-Reply',
+    aiActiveBadge: 'Active',
+    closeBtn: 'Close',
+    saveAiBtn: 'Save AI Settings',
+
+    pickChatBtn: 'Pick Chat / Group',
+    pickChatModalTitle: 'Pick Contact or Group',
+    recipientPhoneOrGroupLabel: 'Target phone number or Group JID',
+    recipientPhoneOrGroupHelper: 'Single phone number (e.g. +919876543210) or pick one WhatsApp Group (@g.us).',
+    errInvalidPhoneOrGroup: 'Enter one valid phone number with country code or pick a WhatsApp Group (@g.us).',
+    groupBadge: 'Group',
+    contactBadge: 'Contact',
+    noRecentChatsPicker: 'No synced contacts or groups yet. Incoming chats and linked groups appear automatically.',
+    searchChatsPlaceholder: 'Search contacts or groups...',
+    partATargetHeading: 'Part A — Where to Apply',
+    partBActionHeading: 'Part B — What to Send',
+    targetAllChats: 'All Chats',
+    targetAllChatsDesc: 'Any personal chat',
+    targetSpecificContact: 'Specific Contact',
+    targetSpecificGroup: 'Specific Group',
+    targetGroupMember: 'Member in Group',
+    selectGroupLabel: 'Choose WhatsApp Group',
+    selectContactLabel: 'Choose Contact',
+    selectMemberLabel: 'Choose Member in Group',
+    loadParticipantsBtn: 'Load Members',
+    loadingParticipants: 'Loading members...',
+    noParticipantsHint: 'No members loaded yet—tap Load Members or enter their phone number below.',
+    orEnterPhoneManual: 'Or enter phone / JID manually',
+    actionKeywordReply: 'Keyword Reply',
+    actionAutoReact: 'Auto-React (Emoji)',
+    reactAnyMessageHint: 'Reacts automatically to every incoming message in this target—even in admin-only groups (no keyword required).',
+    chooseReactionEmoji: 'Reaction emoji',
+    badgeAllChats: 'All Chats',
+    badgeContact: 'Contact',
+    badgeGroup: 'Group',
+    badgeMemberIn: 'Member in',
+    badgeReact: 'React',
+    badgeKeywordReply: 'Keyword Reply',
+    errPickContact: 'Select a contact or enter a valid phone number.',
+    errPickGroup: 'Select a WhatsApp Group (@g.us).',
+    errPickMember: 'Select a group member or enter their phone number.',
+    createRuleBtn: 'Create Auto-Reply Rule',
+    adminBadge: 'Admin',
+    cooldownCompactLabel: 'Per-chat cooldown',
+    allFilter: 'All',
+    groupsFilter: 'Groups',
+    contactsFilter: 'Contacts',
+    changeLabel: 'Change',
+    selectedLabel: 'Selected',
+
+    fwdStep1Heading: 'Step 1 — Select Whose Message to Send',
+    fwdSourceFieldLabel: 'Select Whose Message to Send',
+    fwdSourcePlaceholder: 'Phone number, Contact JID, or Group JID',
+    fwdStep2Heading: 'Step 2 — Select Target (Where to Forward)',
+    fwdTargetSectionLabel: 'Where to Forward (single or multiple)',
+    fwdSelectFromRecentBtn: 'Select from Recent Chat',
+    fwdMaxTargetsBadge: 'Max 5 targets per rule for account safety',
+    fwdPickerContactsTab: 'Contacts',
+    fwdPickerGroupsTab: 'Groups',
+    fwdPickerTitleSource: 'Select Source Chat',
+    fwdPickerTitleTargets: 'Select Target Chats',
+    fwdPickerSubtitleSource: 'Choose one contact or group whose messages will be forwarded.',
+    fwdPickerSubtitleTargets: 'Select up to 5 contacts or groups across both tabs.',
+    fwdApplyTargetsBtn: 'Apply Selected',
+    fwdMaxTargetsError: 'You can forward to at most 5 targets per rule for account safety.',
+    fwdManualTargetPlaceholder: '+919876543210 or 1203630...@g.us',
+    fwdManualTargetLabelPlaceholder: 'Label (optional)',
+    fwdAddManualTargetBtn: 'Add',
+    fwdErrNoTargets: 'Select or add at least one valid target contact or group.',
+    fwdErrTargetMatchesSource: 'Target cannot be the same as Source (forwarding loop blocked).',
+    fwdErrDuplicateTarget: 'This target is already added.',
+    fwdTargetsSelectedCount: 'selected',
+    fwdNoContactsYet: 'No recent individual contacts found yet.',
+    fwdNoGroupsYet: 'No recent WhatsApp groups found yet.',
+    fwdClearSource: 'Clear',
+    fwdLimitReachedHint: 'Limit reached (5 / 5)',
+    fwdRoutesEmptyDesc: 'Choose a source chat and up to 5 target contacts or groups above.',
+    fwdTargetBadgeCount: 'targets',
   },
   hi: {
     langToggleShort: 'EN',
@@ -563,7 +738,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     replyHeading: 'कीवर्ड ऑटो-रिप्लाई जोड़ें',
     replySub: 'कीवर्ड मैच होने पर 2–4 सेकंड टाइपिंग पॉज़ के साथ अपने आप जवाब जाता है।',
     keywordLabel: 'ट्रिगर कीवर्ड',
-    keywordPlaceholder: 'जैसे price, hours, booking',
+    keywordPlaceholder: 'जैसे hi, hello, hii',
     matchTypeLabel: 'मैच का प्रकार',
     matchContains: 'शामिल हो',
     matchExact: 'सटीक',
@@ -668,5 +843,91 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     targetListLimitError: 'हर लिस्ट में अधिकतम 50 कॉन्टैक्ट्स या ग्रुप्स जोड़े जा सकते हैं।',
     invalidTargetJidError: 'सही फ़ोन नंबर या Group JID (@s.whatsapp.net या @g.us) डालें।',
     aiNeedsFieldsWarning: 'AI रिप्लाई चालू करने के लिए API Key और नॉलेज बेस दोनों भरें।',
+
+    setTimeAndMessageBtn: 'समय और मैसेज सेट करें',
+    scheduleModalTitle: 'मैसेज शेड्यूल करें',
+    targetNumberLabel: 'टारगेट नंबर',
+    scheduleAddBtn: 'मैसेज शेड्यूल करें (जोड़ें)',
+    keywordMultiHint: 'टिप: एक से ज़्यादा शब्दों को कॉमा से अलग करें (जैसे, hi, hello, hii)',
+    matchesAnyPreview: 'इनमें से कोई भी मैच होने पर:',
+    errKeywordEmpty: 'कम से कम एक कीवर्ड लिखें (ज़्यादा शब्दों के लिए कॉमा लगाएं)।',
+    addAiBtn: 'ऑटो-रिप्लाई के लिए AI जोड़ें',
+    aiActiveBadge: 'चालू',
+    closeBtn: 'बंद करें',
+    saveAiBtn: 'AI सेटिंग्स सेव करें',
+
+    pickChatBtn: 'चैट / ग्रुप चुनें',
+    pickChatModalTitle: 'कॉन्टैक्ट या ग्रुप चुनें',
+    recipientPhoneOrGroupLabel: 'टारगेट फ़ोन नंबर या Group JID',
+    recipientPhoneOrGroupHelper: 'एक फ़ोन नंबर (जैसे +919876543210) डालें या एक WhatsApp ग्रुप (@g.us) चुनें।',
+    errInvalidPhoneOrGroup: 'कंट्री कोड सहित सही नंबर डालें या WhatsApp ग्रुप (@g.us) चुनें।',
+    groupBadge: 'ग्रुप',
+    contactBadge: 'कॉन्टैक्ट',
+    noRecentChatsPicker: 'अभी कोई सिंक चैट या ग्रुप नहीं मिला। आने वाले मैसेज और ग्रुप अपने आप दिखाई देंगे।',
+    searchChatsPlaceholder: 'कॉन्टैक्ट या ग्रुप खोजें...',
+    partATargetHeading: 'भाग A — कहाँ लागू करें (टारगेट)',
+    partBActionHeading: 'भाग B — क्या भेजें (एक्शन)',
+    targetAllChats: 'सभी चैट्स',
+    targetAllChatsDesc: 'कोई भी पर्सनल चैट',
+    targetSpecificContact: 'खास कॉन्टैक्ट',
+    targetSpecificGroup: 'खास ग्रुप',
+    targetGroupMember: 'ग्रुप में खास मेंबर',
+    selectGroupLabel: 'WhatsApp ग्रुप चुनें',
+    selectContactLabel: 'कॉन्टैक्ट चुनें',
+    selectMemberLabel: 'ग्रुप का मेंबर चुनें',
+    loadParticipantsBtn: 'मेंबर लोड करें',
+    loadingParticipants: 'मेंबर लोड हो रहे हैं...',
+    noParticipantsHint: 'मेंबर लोड करने के लिए बटन दबाएं या नीचे नंबर लिखें।',
+    orEnterPhoneManual: 'या फ़ोन नंबर / JID मैन्युअल डालें',
+    actionKeywordReply: 'कीवर्ड रिप्लाई',
+    actionAutoReact: 'ऑटो-रिएक्ट (इमोजी)',
+    reactAnyMessageHint: 'इस टारगेट के हर नए मैसेज पर चुने हुए इमोजी से रिएक्ट करता है—एडमिन-ओनली ग्रुप में भी काम करता है।',
+    chooseReactionEmoji: 'रिएक्शन इमोजी',
+    badgeAllChats: 'सभी चैट्स',
+    badgeContact: 'कॉन्टैक्ट',
+    badgeGroup: 'ग्रुप',
+    badgeMemberIn: 'मेंबर:',
+    badgeReact: 'रिएक्ट',
+    badgeKeywordReply: 'कीवर्ड रिप्लाई',
+    errPickContact: 'एक कॉन्टैक्ट चुनें या सही फ़ोन नंबर डालें।',
+    errPickGroup: 'एक WhatsApp ग्रुप (@g.us) चुनें।',
+    errPickMember: 'ग्रुप का एक मेंबर चुनें या उसका नंबर डालें।',
+    createRuleBtn: 'ऑटो-रिप्लाई नियम बनाएं',
+    adminBadge: 'एडमिन',
+    cooldownCompactLabel: 'प्रति चैट कूलडाउन',
+    allFilter: 'सभी',
+    groupsFilter: 'ग्रुप',
+    contactsFilter: 'कॉन्टैक्ट',
+    changeLabel: 'बदलें',
+    selectedLabel: 'चुना हुआ',
+
+    fwdStep1Heading: 'चरण 1 — किसका मैसेज फॉरवर्ड करें',
+    fwdSourceFieldLabel: 'किसका मैसेज भेजना है (Source)',
+    fwdSourcePlaceholder: 'फ़ोन नंबर, कॉन्टैक्ट JID या ग्रुप JID',
+    fwdStep2Heading: 'चरण 2 — टारगेट चुनें (कहाँ भेजना है)',
+    fwdTargetSectionLabel: 'कहाँ फॉरवर्ड करें (एक या ज़्यादा)',
+    fwdSelectFromRecentBtn: 'हाल के चैट से चुनें',
+    fwdMaxTargetsBadge: 'अकाउंट सुरक्षा के लिए प्रति नियम अधिकतम 5 टारगेट',
+    fwdPickerContactsTab: 'कॉन्टैक्ट्स',
+    fwdPickerGroupsTab: 'ग्रुप्स',
+    fwdPickerTitleSource: 'सोर्स चैट चुनें',
+    fwdPickerTitleTargets: 'टारगेट चैट चुनें',
+    fwdPickerSubtitleSource: 'वह एक कॉन्टैक्ट या ग्रुप चुनें जिसके मैसेज फॉरवर्ड होंगे।',
+    fwdPickerSubtitleTargets: 'दोनों टैब से मिलाकर अधिकतम 5 कॉन्टैक्ट्स या ग्रुप्स चुनें।',
+    fwdApplyTargetsBtn: 'चुने हुए लागू करें',
+    fwdMaxTargetsError: 'अकाउंट सुरक्षा के लिए प्रति नियम अधिकतम 5 टारगेट ही चुने जा सकते हैं।',
+    fwdManualTargetPlaceholder: '+919876543210 या 1203630...@g.us',
+    fwdManualTargetLabelPlaceholder: 'नाम (वैकल्पिक)',
+    fwdAddManualTargetBtn: 'जोड़ें',
+    fwdErrNoTargets: 'कम से कम एक सही टारगेट कॉन्टैक्ट या ग्रुप चुनें।',
+    fwdErrTargetMatchesSource: 'सोर्स और टारगेट एक जैसे नहीं हो सकते (लूप सुरक्षा)।',
+    fwdErrDuplicateTarget: 'यह टारगेट पहले से जुड़ा हुआ है।',
+    fwdTargetsSelectedCount: 'चुने गए',
+    fwdNoContactsYet: 'अभी कोई हाल का पर्सनल कॉन्टैक्ट नहीं मिला।',
+    fwdNoGroupsYet: 'अभी कोई हाल का WhatsApp ग्रुप नहीं मिला।',
+    fwdClearSource: 'हटाएं',
+    fwdLimitReachedHint: 'सीमा पूरी (5 / 5)',
+    fwdRoutesEmptyDesc: 'ऊपर से एक सोर्स चैट और अधिकतम 5 टारगेट कॉन्टैक्ट्स या ग्रुप्स चुनें।',
+    fwdTargetBadgeCount: 'टारगेट',
   },
 };

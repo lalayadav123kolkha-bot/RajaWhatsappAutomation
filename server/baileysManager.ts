@@ -11,15 +11,20 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import {
   createDefaultAutoReplySettings,
+  extractJidDigits,
   formatPairingCode,
+  matchesAutoReplyRule,
   normalizeJid,
   normalizePhoneDigits,
+  resolveForwardTargets,
+  toWhatsAppSendJid,
   VALIDATION_LIMITS,
   VALIDATION_PATTERNS,
   type AutoForwardRuleRecord,
   type AutoReplyRuleRecord,
   type AutoReplySettingsRecord,
   type ConnectionStatus,
+  type GroupParticipantRecord,
   type RecentChatRecord,
   type ScheduledMessageRecord,
   type SessionSnapshot,
@@ -91,6 +96,7 @@ interface UserRuntimeState {
   recentChats: Map<string, RecentChatRecord>;
   groupNameCache: Map<string, string>;
   groupAdminCache: Map<string, { announce: boolean; userIsAdmin: boolean; fetchedAt: number }>;
+  contactNameCache: Map<string, string>;
   lastReplyByChat: Map<string, number>;
   cachedVersion?: [number, number, number];
   cachedVersionAt?: number;
@@ -190,6 +196,7 @@ function createInitialState(uid: string): UserRuntimeState {
     recentChats: new Map<string, RecentChatRecord>(),
     groupNameCache: new Map<string, string>(),
     groupAdminCache: new Map<string, { announce: boolean; userIsAdmin: boolean; fetchedAt: number }>(),
+    contactNameCache: new Map<string, string>(),
     lastReplyByChat: new Map<string, number>(),
   };
 }
@@ -395,8 +402,23 @@ class BaileysManager {
           // Ignore metadata fetch errors; fallback label is applied
         }
       }
-    } else if (!msg.key?.fromMe && typeof msg.pushName === 'string' && msg.pushName.trim()) {
-      displayName = msg.pushName.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX);
+    }
+
+    if (typeof msg.pushName === 'string' && msg.pushName.trim() && !msg.key?.fromMe) {
+      const cleanPush = msg.pushName.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX);
+      if (isGroup) {
+        const keyExtra = msg.key as { participant?: string; participantAlt?: string } | undefined;
+        const pDigits = extractJidDigits(keyExtra?.participantAlt || keyExtra?.participant || '');
+        if (pDigits) {
+          state.contactNameCache.set(pDigits, cleanPush);
+        }
+      } else {
+        const dmDigits = extractJidDigits(normalizedRemote);
+        if (dmDigits) {
+          state.contactNameCache.set(dmDigits, cleanPush);
+        }
+        displayName = cleanPush;
+      }
     }
 
     const snippet = extractMessageSnippet(msg.message);
@@ -484,22 +506,39 @@ class BaileysManager {
       throw new Error(`Anti-ban rate limit reached (${RATE_LIMIT_PER_MINUTE} messages/minute).`);
     }
 
+    // Resolve self-chat cleanly when user schedules a message to their own linked number
+    let targetJid = jid;
+    let skipPresence = jid.endsWith('@g.us');
+    if (state.sock.user?.id && jid.endsWith('@s.whatsapp.net')) {
+      const ownJid = jidNormalizedUser(state.sock.user.id);
+      const ownDigits = normalizePhoneDigits(ownJid.split('@')[0]?.split(':')[0] || '');
+      const targetDigits = normalizePhoneDigits(jid.split('@')[0]?.split(':')[0] || '');
+      if (ownDigits && targetDigits && ownDigits === targetDigits) {
+        skipPresence = true;
+        targetJid = ownJid;
+      }
+    }
+
     const delayMs = randomTypingDelayMs();
-    try {
-      await state.sock.sendPresenceUpdate('composing', jid);
-    } catch {
-      // Presence updates may fail transiently; continue safely
+    if (!skipPresence) {
+      try {
+        await state.sock.sendPresenceUpdate('composing', targetJid);
+      } catch {
+        // Presence updates may fail transiently; continue safely
+      }
     }
 
     await sleep(delayMs);
 
-    try {
-      await state.sock.sendPresenceUpdate('paused', jid);
-    } catch {
-      // Ignore paused presence failure
+    if (!skipPresence) {
+      try {
+        await state.sock.sendPresenceUpdate('paused', targetJid);
+      } catch {
+        // Ignore paused presence failure
+      }
     }
 
-    const sent = await state.sock.sendMessage(jid, { text });
+    const sent = await state.sock.sendMessage(targetJid, { text });
     if (sent?.key?.id) {
       this.rememberMessageId(state, sent.key.id);
     }
@@ -887,6 +926,61 @@ class BaileysManager {
     state.lastReplyByChat.set(jid, Date.now());
   }
 
+  private matchesSenderMember(
+    msg: proto.IWebMessageInfo,
+    targetMemberJid: string,
+  ): boolean {
+    const targetDigits = extractJidDigits(targetMemberJid);
+    const targetClean = targetMemberJid.trim().toLowerCase();
+    if (!targetClean) return false;
+
+    const keyExtra = msg.key as { participant?: string; participantAlt?: string } | undefined;
+    const candidates = [keyExtra?.participant || '', keyExtra?.participantAlt || ''].filter(Boolean);
+
+    for (const raw of candidates) {
+      const lower = raw.trim().toLowerCase();
+      if (lower === targetClean) return true;
+      const candDigits = extractJidDigits(raw);
+      if (targetDigits && candDigits && candDigits === targetDigits) return true;
+    }
+    return false;
+  }
+
+  private getRulePriorityForMessage(
+    rule: AutoReplyRuleRecord,
+    normalizedRemote: string,
+    isGroup: boolean,
+    msg: proto.IWebMessageInfo,
+  ): number {
+    const targetType = rule.targetType || 'all';
+    const rawTarget = (rule.targetJid || '').trim();
+
+    if (targetType === 'group_member') {
+      if (!isGroup || !rawTarget || rawTarget !== normalizedRemote) return 0;
+      const memberJid = (rule.targetMemberJid || '').trim();
+      if (!memberJid || !this.matchesSenderMember(msg, memberJid)) return 0;
+      return 4;
+    }
+
+    if (targetType === 'group') {
+      if (!isGroup || !rawTarget || rawTarget !== normalizedRemote) return 0;
+      return 3;
+    }
+
+    if (targetType === 'contact') {
+      if (isGroup || !rawTarget) return 0;
+      const remoteDigits = extractJidDigits(normalizedRemote);
+      const targetDigits = extractJidDigits(rawTarget);
+      if (normalizedRemote === normalizeJid(rawTarget) || (remoteDigits && remoteDigits === targetDigits)) {
+        return 3;
+      }
+      return 0;
+    }
+
+    // 'all' (Global) applies to any incoming personal chat
+    return isGroup ? 0 : 2;
+  }
+
   private async handleIncomingMessage(
     state: UserRuntimeState,
     msg: proto.IWebMessageInfo,
@@ -899,7 +993,6 @@ class BaileysManager {
     this.rememberMessageId(state, messageId);
 
     const text = extractMessageText(msg.message).trim();
-    if (!text) return;
 
     const keyWithAlt = msg.key as { remoteJidAlt?: string };
     const candidateJid =
@@ -914,129 +1007,150 @@ class BaileysManager {
     const isGroup = normalizedRemote.endsWith('@g.us');
     const settings = state.autoReplySettings;
 
-    // 1. Audience & Group Targeting + Admin-Only Auto-React + Keyword/AI Auto-Reply
-    if (this.shouldTargetForAutoReply(settings, normalizedRemote)) {
-      const cooldownMs = Math.max(0, settings.cooldownSeconds) * 1000;
-      const lastReplyAt = state.lastReplyByChat.get(normalizedRemote) || 0;
-      const isCoolingDown = cooldownMs > 0 && Date.now() - lastReplyAt < cooldownMs;
+    // 1. Collect matching enabled rules ordered by specificity:
+    // Specific Member in Group (4) -> Specific Group / Specific Contact (3) -> All Chats (2)
+    const prioritizedRules = state.autoReplies
+      .filter((rule) => rule.enabled)
+      .map((rule) => ({
+        rule,
+        priority: this.getRulePriorityForMessage(rule, normalizedRemote, isGroup, msg),
+      }))
+      .filter((item) => item.priority > 0)
+      .sort((a, b) => b.priority - a.priority);
 
-      if (!isCoolingDown) {
-        let canSendText = true;
+    const cooldownMs = Math.max(0, settings.cooldownSeconds) * 1000;
+    const lastReplyAt = state.lastReplyByChat.get(normalizedRemote) || 0;
+    const isCoolingDown = cooldownMs > 0 && Date.now() - lastReplyAt < cooldownMs;
 
-        // Admin-Only Group Check: if announce === true and user is NOT admin, send custom emoji reaction fallback
-        if (isGroup && state.sock) {
-          const { announce, userIsAdmin } = await this.getGroupAdminStatus(
-            state,
-            state.sock,
-            normalizedRemote,
-          );
-          if (announce && !userIsAdmin) {
-            canSendText = false;
-            if (settings.adminOnlyAutoReact) {
-              const emoji = settings.reactionEmoji?.trim() || '👍';
-              try {
-                await this.sendEmojiReactionWithDelay(state, normalizedRemote, msg.key, emoji);
-                this.pushEvent(
-                  state,
-                  'auto_reply',
-                  `Reacted ${emoji} in admin-only group ${state.groupNameCache.get(normalizedRemote) || normalizedRemote.split('@')[0]}.`,
-                );
-              } catch (err) {
-                this.pushEvent(
-                  state,
-                  'rate_limit',
-                  err instanceof Error ? err.message : 'Admin-only group reaction skipped.',
-                );
-              }
-            }
+    let handledByRule = false;
+    let groupWriteChecked = false;
+    let canSendText = true;
+
+    const ensureGroupWritePermission = async (): Promise<boolean> => {
+      if (!isGroup || !state.sock) return true;
+      if (groupWriteChecked) return canSendText;
+      groupWriteChecked = true;
+      const { announce, userIsAdmin } = await this.getGroupAdminStatus(
+        state,
+        state.sock,
+        normalizedRemote,
+      );
+      canSendText = !(announce && !userIsAdmin);
+      return canSendText;
+    };
+
+    if (!isCoolingDown) {
+      for (const { rule } of prioritizedRules) {
+        const actionType = rule.actionType || 'reply';
+
+        // Action: Auto-React to ANY message (works in both normal chats and Admin-Only groups!)
+        if (actionType === 'react') {
+          const emoji = (rule.reactionEmoji || '👍').trim().slice(0, VALIDATION_LIMITS.EMOJI_MAX) || '👍';
+          try {
+            await this.sendEmojiReactionWithDelay(state, normalizedRemote, msg.key, emoji);
+            state.replyDeltas.set(rule.id, (state.replyDeltas.get(rule.id) || 0) + 1);
+            handledByRule = true;
+            this.pushEvent(
+              state,
+              'auto_reply',
+              `Reacted ${emoji} in ${state.groupNameCache.get(normalizedRemote) || normalizedRemote.split('@')[0]}.`,
+            );
+          } catch (err) {
+            this.pushEvent(
+              state,
+              'rate_limit',
+              err instanceof Error ? err.message : 'Auto-reaction skipped.',
+            );
           }
+          break;
         }
 
-        if (canSendText) {
-          // 1a. Strict Keyword Rules (highest priority)
-          let keywordMatched = false;
-          const lowerText = text.toLowerCase();
-          for (const rule of state.autoReplies) {
-            if (!rule.enabled) continue;
-            const needle = rule.keyword.trim().toLowerCase();
-            if (!needle) continue;
-            const matched =
-              rule.matchType === 'exact' ? lowerText === needle : lowerText.includes(needle);
-            if (!matched) continue;
+        // Action: Keyword Match Text Reply (requires text & writable chat)
+        if (!text) continue;
+        if (!matchesAutoReplyRule(text, rule.keyword, rule.matchType)) continue;
 
-            keywordMatched = true;
-            try {
-              await this.sendWithHumanPresence(state, normalizedRemote, rule.replyMessage);
+        const writable = await ensureGroupWritePermission();
+        if (!writable) {
+          // Admin-only group blocks text replies; skip silently and keep searching lower-priority react rules
+          continue;
+        }
+
+        handledByRule = true;
+        try {
+          await this.sendWithHumanPresence(state, normalizedRemote, rule.replyMessage);
+          state.lastReplyByChat.set(normalizedRemote, Date.now());
+          state.replyDeltas.set(rule.id, (state.replyDeltas.get(rule.id) || 0) + 1);
+          this.pushEvent(
+            state,
+            'auto_reply',
+            `Replied to keyword "${rule.keyword.slice(0, 32)}" in ${normalizedRemote.split('@')[0]}.`,
+          );
+        } catch (err) {
+          this.pushEvent(
+            state,
+            'rate_limit',
+            err instanceof Error ? err.message : 'Auto-reply skipped.',
+          );
+        }
+        break;
+      }
+
+      // 1b. Optional BYOK Gemini AI Knowledge Base Auto-Reply (only if NO rule matched)
+      if (
+        !handledByRule &&
+        text &&
+        settings.aiEnabled &&
+        settings.aiApiKey.trim() &&
+        settings.aiKnowledgeBase.trim() &&
+        (!isGroup || (await ensureGroupWritePermission()))
+      ) {
+        if (!this.canSendAutomatedMessage(state)) {
+          this.pushEvent(
+            state,
+            'rate_limit',
+            `Rate limit reached (${RATE_LIMIT_PER_MINUTE}/min). AI reply skipped.`,
+          );
+        } else {
+          try {
+            const aiReply = await generateAiAutoReply({
+              apiKey: settings.aiApiKey,
+              knowledgeBase: settings.aiKnowledgeBase,
+              tone: settings.aiTone,
+              incomingMessage: text,
+            });
+            if (aiReply) {
+              await this.sendWithHumanPresence(state, normalizedRemote, aiReply);
               state.lastReplyByChat.set(normalizedRemote, Date.now());
-              state.replyDeltas.set(rule.id, (state.replyDeltas.get(rule.id) || 0) + 1);
               this.pushEvent(
                 state,
                 'auto_reply',
-                `Replied to keyword "${rule.keyword.slice(0, 32)}" in ${normalizedRemote.split('@')[0]}.`,
-              );
-            } catch (err) {
-              this.pushEvent(
-                state,
-                'rate_limit',
-                err instanceof Error ? err.message : 'Auto-reply skipped.',
+                `Sent AI reply to ${normalizedRemote.split('@')[0]}.`,
               );
             }
-            break;
-          }
-
-          // 1b. Optional BYOK Gemini AI Knowledge Base Auto-Reply (only if no keyword rule matched)
-          if (
-            !keywordMatched &&
-            settings.aiEnabled &&
-            settings.aiApiKey.trim() &&
-            settings.aiKnowledgeBase.trim()
-          ) {
-            if (!this.canSendAutomatedMessage(state)) {
-              this.pushEvent(
-                state,
-                'rate_limit',
-                `Rate limit reached (${RATE_LIMIT_PER_MINUTE}/min). AI reply skipped.`,
-              );
-            } else {
-              try {
-                const aiReply = await generateAiAutoReply({
-                  apiKey: settings.aiApiKey,
-                  knowledgeBase: settings.aiKnowledgeBase,
-                  tone: settings.aiTone,
-                  incomingMessage: text,
-                });
-                if (aiReply) {
-                  await this.sendWithHumanPresence(state, normalizedRemote, aiReply);
-                  state.lastReplyByChat.set(normalizedRemote, Date.now());
-                  this.pushEvent(
-                    state,
-                    'auto_reply',
-                    `Sent AI reply to ${normalizedRemote.split('@')[0]}.`,
-                  );
-                }
-              } catch (err) {
-                const errMsg = err instanceof Error ? err.message : 'AI reply failed.';
-                this.pushEvent(
-                  state,
-                  'rate_limit',
-                  errMsg.includes('API_KEY') || errMsg.includes('400') || errMsg.includes('403')
-                    ? 'AI Auto-Reply paused: check your Gemini API key.'
-                    : 'AI Auto-Reply temporarily unavailable.',
-                );
-              }
-            }
+          } catch (err) {
+            const errMsg = err instanceof Error ? err.message : 'AI reply failed.';
+            this.pushEvent(
+              state,
+              'rate_limit',
+              errMsg.includes('API_KEY') || errMsg.includes('400') || errMsg.includes('403')
+                ? 'AI Auto-Reply paused: check your Gemini API key.'
+                : 'AI Auto-Reply temporarily unavailable.',
+            );
           }
         }
       }
     }
 
+    if (!text) return;
+
     // 2. Auto-Forwarding rules (independent of Auto-Reply targeting)
     for (const rule of state.autoForwards) {
       if (!rule.enabled) continue;
       const source = normalizeJid(rule.sourceJid);
-      const target = normalizeJid(rule.targetJid);
-      if (source === target) continue;
       if (normalizedRemote !== source) continue;
+
+      const targets = resolveForwardTargets(rule).filter((entry) => entry.jid !== source);
+      if (targets.length === 0) continue;
 
       const label = rule.sourceLabel?.trim() || source.split('@')[0];
       const forwardedText = `Forwarded from ${label}:\n${text}`.slice(
@@ -1044,20 +1158,30 @@ class BaileysManager {
         VALIDATION_LIMITS.MESSAGE_MAX,
       );
 
-      try {
-        await this.sendWithHumanPresence(state, target, forwardedText);
-        state.forwardDeltas.set(rule.id, (state.forwardDeltas.get(rule.id) || 0) + 1);
-        this.pushEvent(
-          state,
-          'auto_forward',
-          `Forwarded message from ${label} to ${rule.targetLabel || target.split('@')[0]}.`,
-        );
-      } catch (err) {
-        this.pushEvent(
-          state,
-          'rate_limit',
-          err instanceof Error ? err.message : 'Auto-forward skipped.',
-        );
+      for (const dest of targets) {
+        if (!this.canSendAutomatedMessage(state)) {
+          this.pushEvent(
+            state,
+            'rate_limit',
+            `Rate limit reached (${RATE_LIMIT_PER_MINUTE}/min). Remaining forwards held for anti-ban safety.`,
+          );
+          break;
+        }
+        try {
+          await this.sendWithHumanPresence(state, dest.jid, forwardedText);
+          state.forwardDeltas.set(rule.id, (state.forwardDeltas.get(rule.id) || 0) + 1);
+          this.pushEvent(
+            state,
+            'auto_forward',
+            `Forwarded message from ${label} to ${dest.label || dest.jid.split('@')[0]}.`,
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Auto-forward skipped.';
+          this.pushEvent(state, 'rate_limit', msg);
+          if (msg.toLowerCase().includes('rate limit')) {
+            break;
+          }
+        }
       }
     }
   }
@@ -1225,6 +1349,7 @@ class BaileysManager {
     state.recentChats.clear();
     state.groupNameCache.clear();
     state.groupAdminCache.clear();
+    state.contactNameCache.clear();
     state.lastReplyByChat.clear();
     state.isDisconnecting = false;
     this.pushEvent(state, 'session', 'Disconnected and deleted WhatsApp session data.');
@@ -1307,6 +1432,47 @@ class BaileysManager {
     );
   }
 
+  async getGroupParticipants(uid: string, groupJid: string): Promise<GroupParticipantRecord[]> {
+    const state = this.getOrCreateState(uid);
+    if (!state.sock || state.status !== 'connected') {
+      throw new Error('WhatsApp is not connected.');
+    }
+    const cleanGroup = groupJid.trim();
+    if (!VALIDATION_PATTERNS.WHATSAPP_GROUP_JID.test(cleanGroup)) {
+      throw new Error('Invalid WhatsApp Group JID.');
+    }
+
+    const meta = await state.sock.groupMetadata(cleanGroup);
+    if (meta.subject) {
+      state.groupNameCache.set(cleanGroup, meta.subject.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX));
+    }
+
+    const participants: GroupParticipantRecord[] = (meta.participants || [])
+      .map((participant) => {
+        const rawPhone = (participant as { phoneNumber?: string }).phoneNumber || '';
+        const preferredJid =
+          rawPhone && rawPhone.includes('@') ? rawPhone : participant.id || rawPhone;
+        const digits = extractJidDigits(rawPhone || participant.id || '');
+        const phoneNumber = digits && !participant.id?.endsWith('@lid') ? `+${digits}` : rawPhone ? (extractJidDigits(rawPhone) ? `+${extractJidDigits(rawPhone)}` : '') : '';
+        const cachedName = digits ? state.contactNameCache.get(digits) || '' : '';
+        const fallbackLabel = phoneNumber || `Member ${(digits || participant.id || '').slice(-6)}`;
+        const label = (cachedName || fallbackLabel).slice(0, VALIDATION_LIMITS.LABEL_MAX);
+
+        return {
+          jid: preferredJid,
+          phoneNumber,
+          label,
+          isAdmin: participant.admin === 'admin' || participant.admin === 'superadmin',
+        };
+      })
+      .filter((entry) => Boolean(entry.jid));
+
+    return participants.sort((a, b) => {
+      if (a.isAdmin !== b.isAdmin) return a.isAdmin ? -1 : 1;
+      return a.label.localeCompare(b.label);
+    });
+  }
+
   getStatusPayload(uid: string): {
     session: SessionSnapshot;
     schedulerOutcomes: SchedulerOutcome[];
@@ -1349,8 +1515,8 @@ class BaileysManager {
           }
 
           state.processingJobIds.add(job.id);
-          const digits = normalizePhoneDigits(job.recipientPhone);
-          const jid = `${digits}@s.whatsapp.net`;
+          const jid = toWhatsAppSendJid(job.recipientPhone);
+          const targetDisplay = job.recipientLabel?.trim() || job.recipientPhone;
 
           try {
             await this.sendWithHumanPresence(state, jid, job.message);
@@ -1361,7 +1527,7 @@ class BaileysManager {
               sentAtIso,
             });
             job.status = 'sent';
-            this.pushEvent(state, 'scheduled', `Delivered scheduled message to ${job.recipientPhone}.`);
+            this.pushEvent(state, 'scheduled', `Delivered scheduled message to ${targetDisplay}.`);
           } catch (err) {
             const message = err instanceof Error ? err.message : 'Delivery failed.';
             // Keep pending if temporarily rate limited; otherwise mark failed

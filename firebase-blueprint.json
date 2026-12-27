@@ -52,10 +52,15 @@
         },
         "recipientPhone": {
           "type": "string",
-          "minLength": 7,
-          "maxLength": 16,
-          "pattern": "^\\+?[0-9]{7,15}$",
-          "description": "Single E.164 WhatsApp phone number."
+          "minLength": 5,
+          "maxLength": 100,
+          "pattern": "^(\\+?[0-9]{7,15}|[0-9a-zA-Z._\\-]+@g\\.us)$",
+          "description": "Single E.164 WhatsApp phone number or Group JID (@g.us)."
+        },
+        "recipientLabel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional friendly contact or group display label."
         },
         "message": {
           "type": "string",
@@ -111,20 +116,55 @@
         },
         "keyword": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 120,
-          "description": "Trigger keyword or phrase."
+          "description": "Comma-separated trigger keywords (required for reply action)."
         },
         "matchType": {
           "type": "string",
           "enum": ["exact", "contains"],
-          "description": "Whether incoming text must match exactly or contain the keyword."
+          "description": "Whether incoming text must match exactly or contain any keyword."
         },
         "replyMessage": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 1500,
-          "description": "Automated reply message body."
+          "description": "Automated reply message body (required for reply action)."
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["all", "contact", "group", "group_member"],
+          "description": "Independent target scope for this rule."
+        },
+        "targetJid": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Target contact JID (@s.whatsapp.net) or group JID (@g.us)."
+        },
+        "targetLabel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Friendly label for the target contact or group."
+        },
+        "targetMemberJid": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Specific participant phone or JID inside a targeted group."
+        },
+        "targetMemberLabel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Friendly label for the targeted group member."
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["reply", "react"],
+          "description": "Whether the rule sends a keyword text reply or reacts with an emoji."
+        },
+        "reactionEmoji": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Reaction emoji sent when actionType is react."
         },
         "enabled": {
           "type": "boolean",
@@ -132,7 +172,7 @@
         },
         "triggerCount": {
           "type": "number",
-          "description": "Number of times this rule has replied."
+          "description": "Number of times this rule has triggered."
         },
         "createdAt": {
           "type": "string",
@@ -176,12 +216,20 @@
           "minLength": 5,
           "maxLength": 100,
           "pattern": "^[0-9a-zA-Z._\\-]+@(s\\.whatsapp\\.net|g\\.us)$",
-          "description": "Target phone or group JID."
+          "description": "Primary target phone or group JID (backward compatibility)."
         },
         "targetLabel": {
           "type": "string",
           "maxLength": 80,
-          "description": "Friendly label for the target chat."
+          "description": "Friendly label for the primary target chat."
+        },
+        "targetJids": {
+          "type": "array",
+          "description": "Up to 5 target contact or group JIDs for multi-target forwarding."
+        },
+        "targetLabels": {
+          "type": "array",
+          "description": "Up to 5 friendly display labels corresponding to targetJids."
         },
         "enabled": {
           "type": "boolean",

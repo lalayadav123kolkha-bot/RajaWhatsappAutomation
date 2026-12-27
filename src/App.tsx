@@ -36,7 +36,7 @@ import { HelpModal } from './components/HelpModal';
 import { MenuDrawer } from './components/MenuDrawer';
 import { PairingCard } from './components/PairingCard';
 import { SchedulerView } from './components/SchedulerView';
-import { AutoReplyView } from './components/AutoReplyView';
+import { AutoReplyView, type CreateAutoReplyInput } from './components/AutoReplyView';
 import { AutoForwardView } from './components/AutoForwardView';
 import {
   createDefaultAutoReplySettings,
@@ -47,6 +47,8 @@ import {
   type AutoReplyRuleRecord,
   type AutoReplySettingsRecord,
   type MatchType,
+  type RuleActionType,
+  type RuleTargetType,
   type ScheduledMessageRecord,
   type SessionSnapshot,
   type TargetEntry,
@@ -155,6 +157,7 @@ export default function App() {
             id: d.id,
             ownerId: String(raw.ownerId || uid),
             recipientPhone: String(raw.recipientPhone || ''),
+            recipientLabel: typeof raw.recipientLabel === 'string' ? raw.recipientLabel : undefined,
             message: String(raw.message || ''),
             scheduledForIso: String(raw.scheduledForIso || ''),
             status: (raw.status || 'pending') as ScheduledMessageRecord['status'],
@@ -181,12 +184,28 @@ export default function App() {
       (snap) => {
         const items: AutoReplyRuleRecord[] = snap.docs.map((d) => {
           const raw = d.data();
+          const rawTargetType = String(raw.targetType || 'all');
+          const targetType: RuleTargetType =
+            rawTargetType === 'contact' ||
+            rawTargetType === 'group' ||
+            rawTargetType === 'group_member'
+              ? rawTargetType
+              : 'all';
+          const actionType: RuleActionType =
+            raw.actionType === 'react' ? 'react' : 'reply';
           return {
             id: d.id,
             ownerId: String(raw.ownerId || uid),
             keyword: String(raw.keyword || ''),
             matchType: (raw.matchType || 'contains') as MatchType,
             replyMessage: String(raw.replyMessage || ''),
+            targetType,
+            targetJid: typeof raw.targetJid === 'string' ? raw.targetJid : '',
+            targetLabel: typeof raw.targetLabel === 'string' ? raw.targetLabel : '',
+            targetMemberJid: typeof raw.targetMemberJid === 'string' ? raw.targetMemberJid : '',
+            targetMemberLabel: typeof raw.targetMemberLabel === 'string' ? raw.targetMemberLabel : '',
+            actionType,
+            reactionEmoji: typeof raw.reactionEmoji === 'string' ? raw.reactionEmoji : '👍',
             enabled: Boolean(raw.enabled),
             triggerCount: typeof raw.triggerCount === 'number' ? raw.triggerCount : 0,
           };
@@ -210,13 +229,29 @@ export default function App() {
       (snap) => {
         const items: AutoForwardRuleRecord[] = snap.docs.map((d) => {
           const raw = d.data();
+          const legacyTargetJid = String(raw.targetJid || '');
+          const legacyTargetLabel = String(raw.targetLabel || '');
+          const targetJids =
+            Array.isArray(raw.targetJids) && raw.targetJids.length > 0
+              ? raw.targetJids.map((v) => String(v || '')).filter(Boolean).slice(0, VALIDATION_LIMITS.MAX_FORWARD_TARGETS)
+              : legacyTargetJid
+                ? [legacyTargetJid]
+                : [];
+          const targetLabels =
+            Array.isArray(raw.targetLabels) && raw.targetLabels.length > 0
+              ? raw.targetLabels.map((v) => String(v || '')).slice(0, VALIDATION_LIMITS.MAX_FORWARD_TARGETS)
+              : legacyTargetLabel
+                ? [legacyTargetLabel]
+                : [];
           return {
             id: d.id,
             ownerId: String(raw.ownerId || uid),
             sourceJid: String(raw.sourceJid || ''),
             sourceLabel: String(raw.sourceLabel || ''),
-            targetJid: String(raw.targetJid || ''),
-            targetLabel: String(raw.targetLabel || ''),
+            targetJid: legacyTargetJid || targetJids[0] || '',
+            targetLabel: legacyTargetLabel || targetLabels[0] || '',
+            targetJids,
+            targetLabels,
             enabled: Boolean(raw.enabled),
             forwardCount: typeof raw.forwardCount === 'number' ? raw.forwardCount : 0,
           };
@@ -447,21 +482,27 @@ export default function App() {
   // Firestore CRUD handlers
   async function handleCreateScheduled(input: {
     recipientPhone: string;
+    recipientLabel?: string;
     message: string;
     scheduledForIso: string;
   }) {
     if (!uid) return;
     const path = `users/${uid}/scheduledMessages`;
+    const docBody: Record<string, unknown> = {
+      ownerId: uid,
+      recipientPhone: input.recipientPhone,
+      message: input.message,
+      scheduledForIso: input.scheduledForIso,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const cleanLabel = input.recipientLabel?.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX);
+    if (cleanLabel) {
+      docBody.recipientLabel = cleanLabel;
+    }
     try {
-      await addDoc(collection(db, path), {
-        ownerId: uid,
-        recipientPhone: input.recipientPhone,
-        message: input.message,
-        scheduledForIso: input.scheduledForIso,
-        status: 'pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await addDoc(collection(db, path), docBody);
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
     }
@@ -490,19 +531,22 @@ export default function App() {
     }
   }
 
-  async function handleCreateAutoReply(input: {
-    keyword: string;
-    matchType: MatchType;
-    replyMessage: string;
-  }) {
+  async function handleCreateAutoReply(input: CreateAutoReplyInput) {
     if (!uid) return;
     const path = `users/${uid}/autoReplies`;
     try {
       await addDoc(collection(db, path), {
         ownerId: uid,
-        keyword: input.keyword,
+        keyword: input.keyword.slice(0, VALIDATION_LIMITS.KEYWORD_MAX),
         matchType: input.matchType,
-        replyMessage: input.replyMessage,
+        replyMessage: input.replyMessage.slice(0, VALIDATION_LIMITS.MESSAGE_MAX),
+        targetType: input.targetType,
+        targetJid: input.targetJid.slice(0, VALIDATION_LIMITS.JID_MAX),
+        targetLabel: input.targetLabel.slice(0, VALIDATION_LIMITS.LABEL_MAX),
+        targetMemberJid: input.targetMemberJid.slice(0, VALIDATION_LIMITS.JID_MAX),
+        targetMemberLabel: input.targetMemberLabel.slice(0, VALIDATION_LIMITS.LABEL_MAX),
+        actionType: input.actionType,
+        reactionEmoji: (input.reactionEmoji.trim() || '👍').slice(0, VALIDATION_LIMITS.EMOJI_MAX),
         enabled: true,
         triggerCount: 0,
         createdAt: serverTimestamp(),
@@ -576,18 +620,24 @@ export default function App() {
   async function handleCreateAutoForward(input: {
     sourceJid: string;
     sourceLabel: string;
-    targetJid: string;
-    targetLabel: string;
+    targetJids: string[];
+    targetLabels: string[];
   }) {
     if (!uid) return;
     const path = `users/${uid}/autoForwards`;
+    const cleanTargetJids = input.targetJids.slice(0, VALIDATION_LIMITS.MAX_FORWARD_TARGETS);
+    const cleanTargetLabels = cleanTargetJids.map((jid, idx) =>
+      (input.targetLabels[idx] || jid.split('@')[0]).trim().slice(0, VALIDATION_LIMITS.LABEL_MAX),
+    );
     try {
       await addDoc(collection(db, path), {
         ownerId: uid,
         sourceJid: input.sourceJid,
         sourceLabel: input.sourceLabel,
-        targetJid: input.targetJid,
-        targetLabel: input.targetLabel,
+        targetJid: cleanTargetJids[0],
+        targetLabel: cleanTargetLabels[0],
+        targetJids: cleanTargetJids,
+        targetLabels: cleanTargetLabels,
         enabled: true,
         forwardCount: 0,
         createdAt: serverTimestamp(),
@@ -653,13 +703,15 @@ export default function App() {
 
   const isConnected = session.status === 'connected';
   const pendingCount = scheduledMessages.filter((m) => m.status === 'pending').length;
+  const activeRepliesCount = autoReplies.filter((r) => r.enabled).length;
+  const activeForwardsCount = autoForwards.filter((f) => f.enabled).length;
   const totalRepliesTriggered = autoReplies.reduce((sum, r) => sum + r.triggerCount, 0);
   const totalForwardsCount = autoForwards.reduce((sum, f) => sum + f.forwardCount, 0);
 
-  const navItems: Array<{ key: TabKey; label: string; icon: typeof Clock }> = [
-    { key: 'scheduler', label: t.tabSchedule, icon: Clock },
-    { key: 'replies', label: t.tabAutoReply, icon: MessageSquare },
-    { key: 'forwarding', label: t.tabAutoForward, icon: Forward },
+  const navItems: Array<{ key: TabKey; label: string; icon: typeof Clock; count: number }> = [
+    { key: 'scheduler', label: t.tabSchedule, icon: Clock, count: pendingCount },
+    { key: 'replies', label: t.tabAutoReply, icon: MessageSquare, count: activeRepliesCount },
+    { key: 'forwarding', label: t.tabAutoForward, icon: Forward, count: activeForwardsCount },
   ];
 
   async function handleConnectOtherNumber() {
@@ -853,9 +905,9 @@ export default function App() {
                   >
                     <Icon className="w-4 h-4 shrink-0" />
                     <span>{item.label}</span>
-                    {item.key === 'scheduler' && pendingCount > 0 && (
+                    {item.count > 0 && (
                       <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                        ({pendingCount})
+                        ({item.count})
                       </span>
                     )}
                   </button>
