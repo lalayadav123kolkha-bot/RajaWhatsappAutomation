@@ -317,6 +317,27 @@ export interface Translations {
   fwdLimitReachedHint: string;
   fwdRoutesEmptyDesc: string;
   fwdTargetBadgeCount: string;
+
+  // Stat subtitles & Feature Info Modals
+  statActiveSub: string;
+  statSentShort: string;
+  statForwardedShort: string;
+  featureInfoBtn: string;
+  schedInfoTitle: string;
+  schedInfoSummary: string;
+  schedInfoPoint1: string;
+  schedInfoPoint2: string;
+  schedInfoPoint3: string;
+  replyInfoTitle: string;
+  replyInfoSummary: string;
+  replyInfoPoint1: string;
+  replyInfoPoint2: string;
+  replyInfoPoint3: string;
+  fwdInfoTitle: string;
+  fwdInfoSummary: string;
+  fwdInfoPoint1: string;
+  fwdInfoPoint2: string;
+  fwdInfoPoint3: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -375,8 +396,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
 
     statStatus: 'Active Status',
     statScheduled: 'Scheduled Messages',
-    statReplies: 'Auto-Replies Triggered',
-    statForwards: 'Auto-Forwards',
+    statReplies: 'Auto-Reply Rules',
+    statForwards: 'Auto-Forward Rules',
     statActive: 'Connected',
     statPendingSub: 'pending',
     statTriggeredSub: 'total sent',
@@ -624,6 +645,26 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     fwdLimitReachedHint: 'Limit reached (5 / 5)',
     fwdRoutesEmptyDesc: 'Choose a source chat and up to 5 target contacts or groups above.',
     fwdTargetBadgeCount: 'targets',
+
+    statActiveSub: 'active',
+    statSentShort: 'sent',
+    statForwardedShort: 'forwarded',
+    featureInfoBtn: 'How it works?',
+    schedInfoTitle: 'What does Schedule Message do?',
+    schedInfoSummary: 'Sends your message automatically at the exact date and time you pick.',
+    schedInfoPoint1: 'Enter one phone number or pick any WhatsApp Group from your Recent Chats.',
+    schedInfoPoint2: 'Choose the future date, time, and write your reminder or follow-up message.',
+    schedInfoPoint3: 'It sends automatically even if you close this tab—perfect for reminders, greetings, and class/team updates.',
+    replyInfoTitle: 'What does Auto-Reply do?',
+    replyInfoSummary: 'Automatically replies or reacts with an emoji when someone messages you.',
+    replyInfoPoint1: 'Apply each rule to All Chats, a Specific Contact, a Specific Group, or a specific Member inside a Group.',
+    replyInfoPoint2: 'Send a custom reply on matching keywords (like hi, hello, price) or auto-react with an emoji on every message—even in admin-only groups.',
+    replyInfoPoint3: 'Use "Add AI for Auto-Reply" to let your own Gemini key answer questions automatically when no keyword rule matches.',
+    fwdInfoTitle: 'What does Auto-Forward do?',
+    fwdInfoSummary: 'Automatically copies incoming messages from one chat and forwards them to other chats.',
+    fwdInfoPoint1: 'Step 1: Choose the Source contact or group whose messages you want to forward.',
+    fwdInfoPoint2: 'Step 2: Pick up to 5 target contacts or groups (or both mixed) where those messages should be delivered.',
+    fwdInfoPoint3: 'Messages forward safely with a 2–4s typing pause and anti-ban rate limits. Toggle any rule ON or OFF anytime.',
   },
   hi: {
     langToggleShort: 'EN',
@@ -680,8 +721,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
 
     statStatus: 'लाइव स्थिति',
     statScheduled: 'शेड्यूल किए गए मैसेज',
-    statReplies: 'ऑटो-रिप्लाई भेजे गए',
-    statForwards: 'ऑटो-फॉरवर्ड',
+    statReplies: 'ऑटो-रिप्लाई नियम',
+    statForwards: 'ऑटो-फॉरवर्ड नियम',
     statActive: 'कनेक्टेड',
     statPendingSub: 'पेंडिंग',
     statTriggeredSub: 'कुल भेजे गए',
@@ -929,5 +970,25 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     fwdLimitReachedHint: 'सीमा पूरी (5 / 5)',
     fwdRoutesEmptyDesc: 'ऊपर से एक सोर्स चैट और अधिकतम 5 टारगेट कॉन्टैक्ट्स या ग्रुप्स चुनें।',
     fwdTargetBadgeCount: 'टारगेट',
+
+    statActiveSub: 'चालू',
+    statSentShort: 'भेजे गए',
+    statForwardedShort: 'फॉरवर्ड हुए',
+    featureInfoBtn: 'यह क्या काम करता है?',
+    schedInfoTitle: 'मैसेज शेड्यूल क्या काम करता है?',
+    schedInfoSummary: 'यह आपके चुने हुए तारीख और समय पर मैसेज अपने आप भेज देता है।',
+    schedInfoPoint1: 'एक फ़ोन नंबर डालें या Recent Chats से कोई भी WhatsApp ग्रुप चुनें।',
+    schedInfoPoint2: 'आने वाली तारीख-समय चुनें और अपना रिमाइंडर या फॉलो-अप मैसेज लिखें।',
+    schedInfoPoint3: 'यह टैब बंद होने पर भी तय समय पर मैसेज अपने आप भेज देता है—रिमाइंडर, विश या ग्रुप अपडेट के लिए बढ़िया है।',
+    replyInfoTitle: 'ऑटो-रिप्लाई क्या काम करता है?',
+    replyInfoSummary: 'जब कोई आपको मैसेज भेजता है तो यह अपने आप जवाब या इमोजी रिएक्शन भेजता है।',
+    replyInfoPoint1: 'हर नियम को सभी चैट, किसी खास कॉन्टैक्ट, किसी खास ग्रुप, या ग्रुप के खास मेंबर पर लगा सकते हैं।',
+    replyInfoPoint2: 'कीवर्ड (जैसे hi, hello, price) मैच होने पर ऑटो जवाब भेजें या एडमिन-ओनली ग्रुप में भी हर मैसेज पर इमोजी रिएक्ट करें।',
+    replyInfoPoint3: 'कीवर्ड मैच न होने पर स्मार्ट जवाब देने के लिए "Add AI for Auto-Reply" से अपनी Gemini Key जोड़ सकते हैं।',
+    fwdInfoTitle: 'ऑटो-फॉरवर्ड क्या काम करता है?',
+    fwdInfoSummary: 'यह एक चैट पर आने वाले मैसेज को अपने आप दूसरे चुने हुए चैट्स में भेज देता है।',
+    fwdInfoPoint1: 'चरण 1: वह Source कॉन्टैक्ट या ग्रुप चुनें जिसके मैसेज आगे भेजने हैं।',
+    fwdInfoPoint2: 'चरण 2: अधिकतम 5 Target कॉन्टैक्ट्स या ग्रुप्स चुनें जहाँ मैसेज फॉरवर्ड करने हैं।',
+    fwdInfoPoint3: 'सभी मैसेज 2–4 सेकंड टाइपिंग पॉज़ और एंटी-बैन लिमिट के साथ सुरक्षित रूप से फॉरवर्ड होते हैं। नियम को कभी भी ON/OFF कर सकते हैं।',
   },
 };

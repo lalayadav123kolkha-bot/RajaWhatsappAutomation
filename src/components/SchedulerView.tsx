@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { FeatureInfoButton } from './FeatureInfoButton';
 import type { Translations } from '../i18n/translations';
 import {
   isGroupJid,
@@ -292,9 +293,18 @@ export function SchedulerView({
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
-            <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
-              {t.schedHeading}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
+                {t.schedHeading}
+              </h2>
+              <FeatureInfoButton
+                buttonLabel={t.featureInfoBtn}
+                title={t.schedInfoTitle}
+                summary={t.schedInfoSummary}
+                points={[t.schedInfoPoint1, t.schedInfoPoint2, t.schedInfoPoint3]}
+                closeLabel={t.gotIt}
+              />
+            </div>
             <p className="text-sm text-slate-600 dark:text-slate-400">{t.schedSub}</p>
           </div>
           <button

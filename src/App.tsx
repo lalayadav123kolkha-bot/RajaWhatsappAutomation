@@ -864,10 +864,10 @@ export default function App() {
                   {t.statReplies}
                 </span>
                 <span className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
-                  {totalRepliesTriggered}
+                  {autoReplies.length}
                 </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  {t.statTriggeredSub}
+                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {activeRepliesCount} {t.statActiveSub} · {totalRepliesTriggered} {t.statSentShort}
                 </span>
               </div>
 
@@ -876,10 +876,10 @@ export default function App() {
                   {t.statForwards}
                 </span>
                 <span className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 tabular-nums">
-                  {totalForwardsCount}
+                  {autoForwards.length}
                 </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  {t.statForwardedSub}
+                <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {activeForwardsCount} {t.statActiveSub} · {totalForwardsCount} {t.statForwardedShort}
                 </span>
               </div>
             </section>

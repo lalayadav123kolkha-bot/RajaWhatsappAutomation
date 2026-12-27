@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { FeatureInfoButton } from './FeatureInfoButton';
 import type { Translations } from '../i18n/translations';
 import {
   extractJidDigits,
@@ -456,10 +457,19 @@ export function AutoReplyView({
     <div className="space-y-6">
       {/* Compact Header Row with "Add AI for Auto-Reply" Button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
-            {t.replyHeading}
-          </h2>
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
+              {t.replyHeading}
+            </h2>
+            <FeatureInfoButton
+              buttonLabel={t.featureInfoBtn}
+              title={t.replyInfoTitle}
+              summary={t.replyInfoSummary}
+              points={[t.replyInfoPoint1, t.replyInfoPoint2, t.replyInfoPoint3]}
+              closeLabel={t.gotIt}
+            />
+          </div>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">{t.replySub}</p>
         </div>
 

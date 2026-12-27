@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { FeatureInfoButton } from './FeatureInfoButton';
 import type { Translations } from '../i18n/translations';
 import {
   normalizeJid,
@@ -346,9 +347,18 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
       {/* Clean 2-Step Rule Creation Form (no top clutter) */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-6">
         <div className="space-y-1">
-          <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
-            {t.fwdHeading}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
+              {t.fwdHeading}
+            </h2>
+            <FeatureInfoButton
+              buttonLabel={t.featureInfoBtn}
+              title={t.fwdInfoTitle}
+              summary={t.fwdInfoSummary}
+              points={[t.fwdInfoPoint1, t.fwdInfoPoint2, t.fwdInfoPoint3]}
+              closeLabel={t.gotIt}
+            />
+          </div>
           <p className="text-sm text-slate-600 dark:text-slate-400">{t.fwdSub}</p>
         </div>
 
