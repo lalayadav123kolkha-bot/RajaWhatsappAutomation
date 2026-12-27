@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { Boom } from '@hapi/boom';
 import pino from 'pino';
 import makeWASocket, {
@@ -8,7 +6,6 @@ import makeWASocket, {
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
   jidNormalizedUser,
-  useMultiFileAuthState,
   type proto,
   type WASocket,
 } from '@whiskeysockets/baileys';
@@ -21,14 +18,17 @@ import {
   type AutoForwardRuleRecord,
   type AutoReplyRuleRecord,
   type ConnectionStatus,
+  type RecentChatRecord,
   type ScheduledMessageRecord,
   type SessionSnapshot,
 } from '../src/shared/validation.ts';
-
-const SESSIONS_ROOT = path.resolve(
-  process.cwd(),
-  process.env.BAILEYS_SESSIONS_DIR || 'sessions',
-);
+import {
+  deleteSupabaseSession,
+  listConnectedSessionUsers,
+  updateSupabaseSessionStatus,
+  useSupabaseAuthState,
+} from './supabaseAuthState.ts';
+import { isSupabaseConfigured } from './supabaseClient.ts';
 
 const RATE_LIMIT_PER_MINUTE = Math.max(
   1,
@@ -83,6 +83,8 @@ interface UserRuntimeState {
   replyDeltas: Map<string, number>;
   forwardDeltas: Map<string, number>;
   recentEvents: ActivityEvent[];
+  recentChats: Map<string, RecentChatRecord>;
+  groupNameCache: Map<string, string>;
   cachedVersion?: [number, number, number];
   cachedVersionAt?: number;
 }
@@ -112,18 +114,18 @@ function extractMessageText(message?: proto.IMessage | null): string {
   return '';
 }
 
-function resolveUserSessionDir(uid: string): string {
-  if (!VALIDATION_PATTERNS.SAFE_ID.test(uid)) {
-    throw new Error('Invalid user identifier.');
-  }
-  if (!fs.existsSync(SESSIONS_ROOT)) {
-    fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
-  }
-  const resolved = path.resolve(SESSIONS_ROOT, uid);
-  if (!resolved.startsWith(SESSIONS_ROOT + path.sep)) {
-    throw new Error('Invalid session path.');
-  }
-  return resolved;
+function extractMessageSnippet(message?: proto.IMessage | null): string {
+  const text = extractMessageText(message).trim();
+  if (text) return text.replace(/\s+/g, ' ').slice(0, 120);
+  if (!message) return '';
+  if (message.imageMessage) return '[Image]';
+  if (message.videoMessage) return '[Video]';
+  if (message.documentMessage) return `[Document] ${message.documentMessage.fileName || ''}`.trim().slice(0, 120);
+  if (message.audioMessage) return message.audioMessage.ptt ? '[Voice note]' : '[Audio]';
+  if (message.stickerMessage) return '[Sticker]';
+  if (message.contactMessage) return '[Contact]';
+  if (message.locationMessage) return '[Location]';
+  return '';
 }
 
 function formatDisconnectReason(statusCode?: number, fallback?: string): string {
@@ -177,6 +179,8 @@ function createInitialState(uid: string): UserRuntimeState {
     replyDeltas: new Map<string, number>(),
     forwardDeltas: new Map<string, number>(),
     recentEvents: [],
+    recentChats: new Map<string, RecentChatRecord>(),
+    groupNameCache: new Map<string, string>(),
   };
 }
 
@@ -258,6 +262,149 @@ class BaileysManager {
     if (state.recentEvents.length > 25) {
       state.recentEvents.length = 25;
     }
+  }
+
+  private upsertRecentChat(
+    state: UserRuntimeState,
+    entry: {
+      jid: string;
+      name?: string;
+      lastMessage?: string;
+      timestampIso?: string;
+    },
+  ): void {
+    const cleanJid = entry.jid.trim();
+    if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(cleanJid)) return;
+
+    const isGroup = cleanJid.endsWith('@g.us');
+    const digits = isGroup ? '' : normalizePhoneDigits(cleanJid.split('@')[0] || '');
+    const phoneNumber = digits ? `+${digits}` : '';
+    const existing = state.recentChats.get(cleanJid);
+
+    const resolvedName = (
+      entry.name?.trim() ||
+      (isGroup ? state.groupNameCache.get(cleanJid) : '') ||
+      existing?.name ||
+      phoneNumber ||
+      `Group ${cleanJid.split('@')[0].slice(-6)}`
+    ).slice(0, VALIDATION_LIMITS.LABEL_MAX);
+
+    const snippet = entry.lastMessage?.trim()
+      ? entry.lastMessage.trim().slice(0, 120)
+      : existing?.lastMessage || '';
+
+    const timestampIso = entry.timestampIso || existing?.lastMessageAtIso || new Date().toISOString();
+
+    state.recentChats.set(cleanJid, {
+      jid: cleanJid,
+      name: resolvedName,
+      phoneNumber,
+      isGroup,
+      lastMessage: snippet,
+      lastMessageAtIso: timestampIso,
+    });
+
+    if (state.recentChats.size > 30) {
+      const sorted = Array.from(state.recentChats.values()).sort((a, b) =>
+        b.lastMessageAtIso.localeCompare(a.lastMessageAtIso),
+      );
+      state.recentChats.clear();
+      for (const item of sorted.slice(0, 30)) {
+        state.recentChats.set(item.jid, item);
+      }
+    }
+  }
+
+  private async seedParticipatingGroups(
+    state: UserRuntimeState,
+    sock: WASocket,
+    gen: number,
+  ): Promise<void> {
+    try {
+      const groups = await sock.groupFetchAllParticipating();
+      if (state.socketGen !== gen || state.sock !== sock || state.isDisconnecting) return;
+      const entries = Object.values(groups).slice(0, 20);
+      for (const group of entries) {
+        if (!group?.id || !VALIDATION_PATTERNS.WHATSAPP_JID.test(group.id)) continue;
+        const subject = (group.subject || '').trim().slice(0, VALIDATION_LIMITS.LABEL_MAX);
+        if (subject) {
+          state.groupNameCache.set(group.id, subject);
+        }
+        const existing = state.recentChats.get(group.id);
+        this.upsertRecentChat(state, {
+          jid: group.id,
+          name: subject || existing?.name,
+          lastMessage: existing?.lastMessage || '',
+          timestampIso: existing?.lastMessageAtIso || new Date(0).toISOString(),
+        });
+      }
+    } catch {
+      // Non-critical: incoming messages will still populate recent chats
+    }
+  }
+
+  private async recordMessageForPicker(
+    state: UserRuntimeState,
+    sock: WASocket,
+    msg: proto.IWebMessageInfo,
+  ): Promise<void> {
+    const rawJid = msg.key?.remoteJid;
+    if (!rawJid || rawJid === 'status@broadcast' || rawJid.endsWith('@newsletter')) return;
+
+    // Prefer phone-based JID when Baileys v7 provides remoteJidAlt for LID chats
+    const keyWithAlt = msg.key as { remoteJidAlt?: string } | undefined;
+    const candidateJid =
+      rawJid.endsWith('@lid') && keyWithAlt?.remoteJidAlt?.endsWith('@s.whatsapp.net')
+        ? keyWithAlt.remoteJidAlt
+        : rawJid;
+
+    let normalizedRemote = '';
+    if (candidateJid.endsWith('@g.us')) {
+      normalizedRemote = candidateJid;
+    } else if (candidateJid.endsWith('@s.whatsapp.net')) {
+      normalizedRemote = jidNormalizedUser(candidateJid);
+    } else {
+      return;
+    }
+
+    if (!VALIDATION_PATTERNS.WHATSAPP_JID.test(normalizedRemote)) return;
+
+    const isGroup = normalizedRemote.endsWith('@g.us');
+    let displayName = '';
+
+    if (isGroup) {
+      displayName = state.groupNameCache.get(normalizedRemote) || '';
+      if (!displayName) {
+        try {
+          const meta = await sock.groupMetadata(normalizedRemote);
+          if (meta?.subject) {
+            displayName = meta.subject.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX);
+            state.groupNameCache.set(normalizedRemote, displayName);
+          }
+        } catch {
+          // Ignore metadata fetch errors; fallback label is applied
+        }
+      }
+    } else if (!msg.key?.fromMe && typeof msg.pushName === 'string' && msg.pushName.trim()) {
+      displayName = msg.pushName.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX);
+    }
+
+    const snippet = extractMessageSnippet(msg.message);
+    const rawTs = msg.messageTimestamp;
+    const tsMs =
+      typeof rawTs === 'number'
+        ? rawTs * 1000
+        : rawTs && typeof (rawTs as { toNumber?: () => number }).toNumber === 'function'
+          ? (rawTs as { toNumber: () => number }).toNumber() * 1000
+          : Date.now();
+    const timestampIso = Number.isFinite(tsMs) && tsMs > 0 ? new Date(tsMs).toISOString() : new Date().toISOString();
+
+    this.upsertRecentChat(state, {
+      jid: normalizedRemote,
+      name: displayName || undefined,
+      lastMessage: snippet,
+      timestampIso,
+    });
   }
 
   private pruneSendWindow(state: UserRuntimeState): void {
@@ -358,8 +505,12 @@ class BaileysManager {
     this.teardownSocket(state);
 
     const gen = ++state.socketGen;
-    const sessionDir = resolveUserSessionDir(uid);
-    const { state: authState, saveCreds } = await useMultiFileAuthState(sessionDir);
+    const {
+      state: authState,
+      saveCreds,
+      updateStatus,
+      flush: flushCreds,
+    } = await useSupabaseAuthState(uid);
 
     // Recover automatically from an interrupted half-paired session (registered: true without account keys)
     if (
@@ -368,7 +519,7 @@ class BaileysManager {
       !options.waitForPairingReady &&
       !state.isFinalizingLink
     ) {
-      this.wipeSessionDir(uid);
+      await deleteSupabaseSession(uid);
       state.status = 'disconnected';
       state.pairingCode = '';
       state.isFinalizingLink = false;
@@ -436,18 +587,8 @@ class BaileysManager {
 
     state.sock = sock;
 
-    let saveQueue = Promise.resolve();
-    const persistCreds = () => {
-      saveQueue = saveQueue
-        .then(() => saveCreds())
-        .catch(() => {
-          // Ignore transient save errors
-        });
-      return saveQueue;
-    };
-
     sock.ev.on('creds.update', () => {
-      void persistCreds();
+      void saveCreds();
     });
 
     sock.ev.on('connection.update', (update) => {
@@ -464,7 +605,7 @@ class BaileysManager {
         state.pairingCode = '';
         state.status = 'connecting';
         this.pushEvent(state, 'session', 'Pairing accepted by phone. Finalizing secure connection...');
-        void persistCreds();
+        void saveCreds();
       }
 
       if (connection === 'open') {
@@ -483,8 +624,10 @@ class BaileysManager {
             state.phoneNumber = `+${numberPart}`;
           }
         }
+        void updateStatus('connected', state.phoneNumber);
         console.log(`[Baileys:${uid}] Connected as ${state.phoneNumber || 'linked device'}`);
         this.pushEvent(state, 'session', `WhatsApp connected (${state.phoneNumber || 'linked device'}).`);
+        void this.seedParticipatingGroups(state, sock, gen);
       } else if (connection === 'close') {
         const err = lastDisconnect?.error as Boom | undefined;
         const statusCode = err?.output?.statusCode;
@@ -517,7 +660,7 @@ class BaileysManager {
           this.pushEvent(state, 'session', 'WhatsApp requested quick restart to finish linking...');
           state.reconnectTimer = setTimeout(() => {
             if (state.isDisconnecting || state.socketGen !== gen) return;
-            void persistCreds().then(() =>
+            void flushCreds().then(() =>
               this.createSocket(uid, { phoneDigits: options.phoneDigits }),
             ).catch((reconnectErr: unknown) => {
               state.status = 'disconnected';
@@ -536,7 +679,9 @@ class BaileysManager {
           state.isFinalizingLink = false;
           state.sock = null;
           state.lastError = msg;
-          this.wipeSessionDir(uid);
+          void deleteSupabaseSession(uid).catch(() => {
+            // Best-effort cleanup
+          });
           this.pushEvent(state, 'session', msg);
           rejectReady?.(new Error(msg));
           return;
@@ -554,7 +699,7 @@ class BaileysManager {
           );
           state.reconnectTimer = setTimeout(() => {
             if (state.isDisconnecting || state.socketGen !== gen) return;
-            void persistCreds().then(() =>
+            void flushCreds().then(() =>
               this.createSocket(uid, {
                 phoneDigits: options.phoneDigits,
                 waitForPairingReady: Boolean(state.pairingCode && !authState.creds.registered),
@@ -573,6 +718,7 @@ class BaileysManager {
           state.isFinalizingLink = false;
           state.sock = null;
           state.lastError = msg;
+          void updateSupabaseSessionStatus(uid, 'disconnected', state.phoneNumber);
           this.pushEvent(state, 'session', msg);
           rejectReady?.(new Error(msg));
         }
@@ -580,9 +726,13 @@ class BaileysManager {
     });
 
     sock.ev.on('messages.upsert', ({ messages, type }) => {
-      if (type !== 'notify') return;
       for (const msg of messages) {
-        void this.handleIncomingMessage(state, msg);
+        // Record metadata for the Auto-Forward JID picker on both live and recent synced messages
+        void this.recordMessageForPicker(state, sock, msg);
+        // Only run automation (auto-reply / auto-forward) for fresh live incoming messages
+        if (type === 'notify') {
+          void this.handleIncomingMessage(state, msg);
+        }
       }
     });
 
@@ -674,15 +824,60 @@ class BaileysManager {
     }
   }
 
-  private wipeSessionDir(uid: string): void {
-    try {
-      const sessionDir = resolveUserSessionDir(uid);
-      if (fs.existsSync(sessionDir)) {
-        fs.rmSync(sessionDir, { recursive: true, force: true });
-      }
-    } catch {
-      // Best-effort cleanup
+  /**
+   * Automatically restores all WhatsApp sessions persisted in Supabase with status = 'connected'
+   * when the server boots (e.g., after a Render restart or deploy).
+   */
+  async restoreConnectedSessions(): Promise<number> {
+    if (!isSupabaseConfigured()) {
+      console.log('[Baileys] Supabase env vars not set; skipping startup session restore.');
+      return 0;
     }
+
+    let users: Array<{ user_id: string; phone_number: string }> = [];
+    try {
+      users = await listConnectedSessionUsers();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[Baileys] Startup session query failed: ${msg}`);
+      return 0;
+    }
+
+    if (users.length === 0) {
+      return 0;
+    }
+
+    console.log(`[Baileys] Restoring ${users.length} connected WhatsApp session(s) from Supabase...`);
+    let started = 0;
+
+    for (const row of users) {
+      const existing = this.users.get(row.user_id);
+      if (existing && (existing.status === 'connected' || existing.status === 'connecting')) {
+        continue;
+      }
+
+      const state = this.getOrCreateState(row.user_id);
+      if (row.phone_number) {
+        state.phoneNumber = row.phone_number;
+      }
+
+      try {
+        await this.createSocket(row.user_id, {
+          phoneDigits: normalizePhoneDigits(row.phone_number || '') || undefined,
+        });
+        started += 1;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        state.status = 'disconnected';
+        state.lastError = msg;
+        console.error(`[Baileys:${row.user_id}] Failed to restore session: ${msg}`);
+      }
+
+      // Gentle stagger to avoid burst connections on server startup
+      await sleep(500);
+    }
+
+    return started;
   }
 
   async requestPairingCode(
@@ -698,8 +893,8 @@ class BaileysManager {
     this.clearReconnectTimer(state);
     this.teardownSocket(state);
 
-    // Wipe previous unlinked or half-paired session so pairing starts cleanly every time
-    this.wipeSessionDir(uid);
+    // Delete any previous unlinked or half-paired session row from Supabase so pairing starts clean
+    await deleteSupabaseSession(uid);
     state.pairingCode = '';
     state.isFinalizingLink = false;
     state.reconnectAttempts = 0;
@@ -772,7 +967,7 @@ class BaileysManager {
       }
     }
 
-    this.wipeSessionDir(uid);
+    await deleteSupabaseSession(uid);
     state.status = 'disconnected';
     state.phoneNumber = '';
     state.pairingCode = '';
@@ -785,6 +980,8 @@ class BaileysManager {
     state.autoReplies = [];
     state.autoForwards = [];
     state.seenMessageIds.clear();
+    state.recentChats.clear();
+    state.groupNameCache.clear();
     state.isDisconnecting = false;
     this.pushEvent(state, 'session', 'Disconnected and deleted WhatsApp session data.');
 
@@ -853,6 +1050,13 @@ class BaileysManager {
       lastConnectedAtIso: state.lastConnectedAtIso,
       lastError: state.lastError,
     };
+  }
+
+  getRecentChats(uid: string): RecentChatRecord[] {
+    const state = this.getOrCreateState(uid);
+    return Array.from(state.recentChats.values()).sort((a, b) =>
+      b.lastMessageAtIso.localeCompare(a.lastMessageAtIso),
+    );
   }
 
   getStatusPayload(uid: string): {

@@ -526,7 +526,15 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthScreen theme={theme} onToggleTheme={toggleTheme} />;
+    return (
+      <AuthScreen
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        lang={lang}
+        onToggleLanguage={toggleLanguage}
+        t={t}
+      />
+    );
   }
 
   const isConnected = session.status === 'connected';

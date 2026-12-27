@@ -1,20 +1,38 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
 } from 'firebase/auth';
-import { ArrowRight, Clock, Forward, KeyRound, MessageSquare, Moon, Sun } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Forward,
+  HelpCircle,
+  KeyRound,
+  MailCheck,
+  MessageSquare,
+  Moon,
+  ShieldAlert,
+  Sun,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import type { ThemeMode } from '../hooks/useTheme';
+import type { Language, Translations } from '../i18n/translations';
 
 interface AuthScreenProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
+  lang: Language;
+  onToggleLanguage: () => void;
+  t: Translations;
 }
 
-export function AuthScreen({ theme, onToggleTheme }: AuthScreenProps) {
+export function AuthScreen({ theme, onToggleTheme, lang, onToggleLanguage, t }: AuthScreenProps) {
   const [mode, setMode] = useState<'google' | 'email'>('google');
   const [isRegister, setIsRegister] = useState(false);
   const [email, setEmail] = useState('');
@@ -22,6 +40,16 @@ export function AuthScreen({ theme, onToggleTheme }: AuthScreenProps) {
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [loading, setLoading] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  useEffect(() => {
+    if (!helpOpen) return;
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setHelpOpen(false);
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [helpOpen]);
 
   async function handleGoogleSignIn() {
     setError('');
@@ -81,14 +109,25 @@ export function AuthScreen({ theme, onToggleTheme }: AuthScreenProps) {
       <div className="lg:w-[52%] bg-[#0f172a] dark:bg-[#060a14] text-white px-6 py-10 sm:px-10 lg:px-16 lg:py-16 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-800/80">
         <div className="flex items-center justify-between">
           <span className="text-lg font-semibold tracking-tight text-white">RelayDesk</span>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="lg:hidden min-h-[38px] min-w-[38px] rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
+          <div className="flex lg:hidden items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleLanguage}
+              aria-label={t.language}
+              title={lang === 'en' ? 'Switch to Hindi' : 'Switch to English'}
+              className="min-h-[38px] px-3 rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              {t.langToggleShort}
+            </button>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
 
         <div className="my-10 lg:my-0 max-w-xl space-y-7">
@@ -148,7 +187,16 @@ export function AuthScreen({ theme, onToggleTheme }: AuthScreenProps) {
 
       {/* Right sign-in panel */}
       <div className="flex-1 flex flex-col justify-between px-6 py-8 sm:px-10 lg:px-12">
-        <div className="hidden lg:flex justify-end">
+        <div className="hidden lg:flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onToggleLanguage}
+            aria-label={t.language}
+            title={lang === 'en' ? 'Switch to Hindi' : 'Switch to English'}
+            className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold transition-colors cursor-pointer"
+          >
+            {t.langToggleShort}
+          </button>
           <button
             type="button"
             onClick={onToggleTheme}
@@ -227,6 +275,20 @@ export function AuthScreen({ theme, onToggleTheme }: AuthScreenProps) {
               </div>
             ) : (
               <form onSubmit={handleEmailSubmit} className="space-y-4">
+                <div className="flex items-center justify-between gap-2 pb-1">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    {isRegister ? 'Sign Up' : 'Sign In'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setHelpOpen(true)}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 hover:underline cursor-pointer"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.emailHelpBtn}</span>
+                  </button>
+                </div>
+
                 <div className="space-y-1.5">
                   <label
                     htmlFor="auth-email"
@@ -286,7 +348,7 @@ export function AuthScreen({ theme, onToggleTheme }: AuthScreenProps) {
                     }}
                     className="text-emerald-700 dark:text-emerald-400 hover:underline font-medium cursor-pointer"
                   >
-                    {isRegister ? 'Already have an account? Sign in' : 'Need an account? Register'}
+                    {isRegister ? t.authHaveAccount : t.authNeedAccount}
                   </button>
                 </div>
               </form>
@@ -311,6 +373,105 @@ export function AuthScreen({ theme, onToggleTheme }: AuthScreenProps) {
 
         <div className="hidden lg:block" />
       </div>
+
+      {/* Email/Password Login Help Modal */}
+      {helpOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="email-login-help-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setHelpOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3
+                  id="email-login-help-title"
+                  className="text-base font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  {t.emailHelpTitle}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">{t.emailHelpSubtitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                aria-label={t.closeMenu}
+                className="min-h-[34px] min-w-[34px] rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 w-7 h-7 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/70 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-4 h-4" />
+                </span>
+                <p>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">1. </span>
+                  {t.emailHelpPoint1}
+                </p>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
+                  <UserPlus className="w-4 h-4" />
+                </span>
+                <p>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">2. </span>
+                  {t.emailHelpPoint2}
+                </p>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
+                  <MailCheck className="w-4 h-4" />
+                </span>
+                <p>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">3. </span>
+                  {t.emailHelpPoint3}
+                </p>
+              </div>
+
+              <div className="flex items-start gap-3">
+                <span className="mt-0.5 w-7 h-7 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/70 flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-4 h-4" />
+                </span>
+                <p>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">4. </span>
+                  {t.emailHelpPoint4}
+                </p>
+              </div>
+            </div>
+
+            <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setHelpOpen(false);
+                  setMode('google');
+                  setError('');
+                  setInfo('');
+                }}
+                className="min-h-[40px] px-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+              >
+                {t.emailHelpSwitchGoogle}
+              </button>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                className="min-h-[40px] px-5 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-medium transition-colors cursor-pointer"
+              >
+                {t.gotIt}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

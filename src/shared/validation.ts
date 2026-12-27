@@ -103,3 +103,13 @@ export interface SessionSnapshot {
   lastConnectedAtIso: string;
   lastError: string;
 }
+
+export interface RecentChatRecord {
+  jid: string;
+  name: string;
+  phoneNumber: string;
+  isGroup: boolean;
+  lastMessage: string;
+  lastMessageAtIso: string;
+}
+

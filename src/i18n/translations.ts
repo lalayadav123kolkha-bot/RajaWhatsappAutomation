@@ -154,6 +154,35 @@ export interface Translations {
   errInvalidSourceJid: string;
   errInvalidTargetJid: string;
   errSameJid: string;
+
+  // Email Login Help Guide
+  emailHelpBtn: string;
+  emailHelpTitle: string;
+  emailHelpSubtitle: string;
+  emailHelpPoint1: string;
+  emailHelpPoint2: string;
+  emailHelpPoint3: string;
+  emailHelpPoint4: string;
+  emailHelpSwitchGoogle: string;
+  authNeedAccount: string;
+  authHaveAccount: string;
+
+  // Recent Chats JID Picker
+  recentChatsHeading: string;
+  recentChatsSub: string;
+  recentChatsRefresh: string;
+  recentChatsRefreshing: string;
+  recentChatsSearchPlaceholder: string;
+  recentChatsEmptyTitle: string;
+  recentChatsEmptyDesc: string;
+  recentChatsNoMessages: string;
+  recentChatsGroupLabel: string;
+  recentChatsDirectLabel: string;
+  setAsSource: string;
+  setAsTarget: string;
+  sourceFilledNotice: string;
+  targetFilledNotice: string;
+  manualFallbackLabel: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -304,6 +333,33 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     errInvalidSourceJid: 'Enter a valid Source phone number or Group JID (@s.whatsapp.net or @g.us).',
     errInvalidTargetJid: 'Enter a valid Target phone number or Group JID (@s.whatsapp.net or @g.us).',
     errSameJid: 'Source and Target must be different to prevent forwarding loops.',
+
+    emailHelpBtn: 'How Email Login Works? (Help)',
+    emailHelpTitle: 'How Email Login Works',
+    emailHelpSubtitle: 'A quick guide to signing in safely with email and password.',
+    emailHelpPoint1: 'Do NOT enter your real Gmail/email account password. Create a new password just for this website.',
+    emailHelpPoint2: 'If you are a new user, switch to \'Sign Up\' to create your account first.',
+    emailHelpPoint3: 'Check your email inbox/spam for a verification link after signing up so your dashboard unlocks.',
+    emailHelpPoint4: 'Or simply click \'Continue with Google\' for instant 1-click login.',
+    emailHelpSwitchGoogle: 'Continue with Google',
+    authNeedAccount: 'New user? Sign Up',
+    authHaveAccount: 'Already have an account? Sign in',
+
+    recentChatsHeading: 'Recent Chats & Incoming Messages',
+    recentChatsSub: 'Tap a chat to auto-fill its JID and label below—no manual typing needed.',
+    recentChatsRefresh: 'Refresh',
+    recentChatsRefreshing: 'Refreshing...',
+    recentChatsSearchPlaceholder: 'Filter by name, number, JID, or message...',
+    recentChatsEmptyTitle: 'No recent chats captured yet',
+    recentChatsEmptyDesc: 'Incoming WhatsApp messages and your linked groups will appear here automatically.',
+    recentChatsNoMessages: 'No recent message yet',
+    recentChatsGroupLabel: 'Group',
+    recentChatsDirectLabel: 'Direct',
+    setAsSource: 'Set as Source',
+    setAsTarget: 'Set as Target',
+    sourceFilledNotice: 'Source JID filled from',
+    targetFilledNotice: 'Target JID filled from',
+    manualFallbackLabel: 'Or enter a phone number / JID manually',
   },
   hi: {
     langToggleShort: 'EN',
@@ -452,5 +508,32 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     errInvalidSourceJid: 'सही सोर्स नंबर या Group JID (@s.whatsapp.net या @g.us) डालें।',
     errInvalidTargetJid: 'सही टारगेट नंबर या Group JID (@s.whatsapp.net या @g.us) डालें।',
     errSameJid: 'लूप रोकने के लिए सोर्स और टारगेट अलग-अलग होने चाहिए।',
+
+    emailHelpBtn: 'ईमेल लॉगिन कैसे काम करता है? (मदद)',
+    emailHelpTitle: 'ईमेल लॉगिन कैसे काम करता है',
+    emailHelpSubtitle: 'ईमेल और पासवर्ड से सुरक्षित लॉगिन के लिए आसान जानकारी।',
+    emailHelpPoint1: 'अपना असली Gmail/ईमेल पासवर्ड बिल्कुल न डालें। केवल इस वेबसाइट के लिए एक नया पासवर्ड बनाएं।',
+    emailHelpPoint2: 'अगर आप नए यूज़र हैं, तो पहले \'Sign Up\' पर क्लिक करके अपना अकाउंट बनाएं।',
+    emailHelpPoint3: 'साइन अप के बाद अपना डैशबोर्ड अनलॉक करने के लिए ईमेल इनबॉक्स/स्पैम में वेरिफिकेशन लिंक देखें।',
+    emailHelpPoint4: 'या फिर तुरंत 1-क्लिक लॉगिन के लिए \'Continue with Google\' बटन दबाएं।',
+    emailHelpSwitchGoogle: 'Continue with Google',
+    authNeedAccount: 'नए यूज़र हैं? Sign Up करें',
+    authHaveAccount: 'पहले से अकाउंट है? लॉगिन करें',
+
+    recentChatsHeading: 'हाल के चैट और इनकमिंग मैसेज',
+    recentChatsSub: 'नीचे JID और नाम ऑटो-फ़िल करने के लिए किसी भी चैट पर बटन दबाएं—मैन्युअल टाइपिंग की ज़रूरत नहीं।',
+    recentChatsRefresh: 'रिफ्रेश',
+    recentChatsRefreshing: 'लोड हो रहा है...',
+    recentChatsSearchPlaceholder: 'नाम, नंबर, JID या मैसेज से खोजें...',
+    recentChatsEmptyTitle: 'अभी कोई हाल का चैट नहीं मिला',
+    recentChatsEmptyDesc: 'आपके लिंक किए गए WhatsApp पर आने वाले मैसेज और ग्रुप यहाँ अपने आप दिखाई देंगे।',
+    recentChatsNoMessages: 'अभी कोई नया मैसेज नहीं',
+    recentChatsGroupLabel: 'ग्रुप',
+    recentChatsDirectLabel: 'डायरेक्ट',
+    setAsSource: 'सोर्स बनाएं',
+    setAsTarget: 'टारगेट बनाएं',
+    sourceFilledNotice: 'सोर्स JID सेट किया गया:',
+    targetFilledNotice: 'टारगेट JID सेट किया गया:',
+    manualFallbackLabel: 'या फ़ोन नंबर / JID मैन्युअल रूप से डालें',
   },
 };

@@ -129,6 +129,12 @@ async function bootstrap(): Promise<void> {
     res.json(baileysManager.getStatusPayload(uid));
   });
 
+  // Protected recent chats & participating groups for the Auto-Forward JID picker (isolated per UID)
+  app.get('/api/whatsapp/recent-chats', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.user!.uid;
+    res.json({ chats: baileysManager.getRecentChats(uid) });
+  });
+
   // Generate 8-digit pairing code (no QR scan required)
   app.post('/api/whatsapp/pair', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
     const parsed = pairSchema.safeParse(req.body);
@@ -240,6 +246,7 @@ async function bootstrap(): Promise<void> {
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`RelayDesk server listening on port ${PORT}`);
+    void baileysManager.restoreConnectedSessions();
   });
 
   server.on('error', (err) => {

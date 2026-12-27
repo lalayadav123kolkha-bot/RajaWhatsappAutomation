@@ -16,11 +16,14 @@
    - `PORT=3000`
    - `NODE_ENV=production`
    - `FIREBASE_PROJECT_ID=<your-project-id>`
+   - `SUPABASE_URL=<your-supabase-project-url>`
+   - `SUPABASE_SERVICE_ROLE_KEY=<your-supabase-service-role-key>` (server-side secret; never expose to the client)
    - `RATE_LIMIT_PER_MINUTE=5`
    - `TYPING_DELAY_MIN_MS=2000`
    - `TYPING_DELAY_MAX_MS=4000`
    - `ALLOWED_ORIGINS=https://your-app.onrender.com`
-5. Set Render's **Health Check Path** to `/health`.
+5. In Supabase **SQL Editor**, run the contents of `SUPABASE_SCHEMA.sql` once to create the private `baileys_sessions` table.
+6. Set Render's **Health Check Path** to `/health`.
 
 ## 3. UptimeRobot 24/7 Keep-Alive
 1. Create a free monitor in [UptimeRobot](https://uptimerobot.com/).

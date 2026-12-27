@@ -3,6 +3,7 @@ import type {
   AutoForwardRuleRecord,
   AutoReplyRuleRecord,
   ConnectionStatus,
+  RecentChatRecord,
   ScheduledMessageRecord,
   SessionSnapshot,
 } from '../shared/validation';
@@ -53,6 +54,8 @@ async function authFetch<T>(url: string, options: RequestInit = {}): Promise<T> 
 
 export const api = {
   getStatus: () => authFetch<StatusApiResponse>('/api/whatsapp/status'),
+
+  getRecentChats: () => authFetch<{ chats: RecentChatRecord[] }>('/api/whatsapp/recent-chats'),
 
   requestPairingCode: (phoneNumber: string) =>
     authFetch<{ pairingCode: string; formattedCode: string; status: ConnectionStatus }>(
