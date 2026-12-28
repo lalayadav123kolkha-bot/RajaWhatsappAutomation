@@ -106,12 +106,13 @@ service cloud.firestore {
           'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
-        && data.matchType in ['exact', 'contains']
+        && data.matchType in ['exact', 'contains', 'any']
         && action in ['reply', 'react']
         && target in ['all', 'contact', 'group', 'group_member']
         && (
           (action == 'reply'
-            && data.keyword is string && data.keyword.size() >= 1 && data.keyword.size() <= 120
+            && data.keyword is string && data.keyword.size() <= 120
+            && (data.matchType == 'any' || data.keyword.size() >= 1)
             && data.replyMessage is string && data.replyMessage.size() >= 1 && data.replyMessage.size() <= 1500)
           || (action == 'react'
             && data.keyword is string && data.keyword.size() <= 120

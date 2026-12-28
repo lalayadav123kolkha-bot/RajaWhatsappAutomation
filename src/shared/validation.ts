@@ -102,7 +102,7 @@ export function extractJidDigits(value: string): string {
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
 export type ScheduledStatus = 'pending' | 'sent' | 'failed' | 'cancelled';
-export type MatchType = 'exact' | 'contains';
+export type MatchType = 'exact' | 'contains' | 'any';
 export type RuleTargetType = 'all' | 'contact' | 'group' | 'group_member';
 export type RuleActionType = 'reply' | 'react';
 
@@ -258,6 +258,10 @@ export function matchesAutoReplyRule(
 ): boolean {
   const normalizedIncoming = incomingText.trim().toLowerCase();
   if (!normalizedIncoming) return false;
+
+  if (matchType === 'any') {
+    return true;
+  }
 
   const keywords = parseKeywords(keywordRaw);
   if (keywords.length === 0) return false;

@@ -1016,7 +1016,13 @@ class BaileysManager {
         priority: this.getRulePriorityForMessage(rule, normalizedRemote, isGroup, msg),
       }))
       .filter((item) => item.priority > 0)
-      .sort((a, b) => b.priority - a.priority);
+      .sort((a, b) => {
+        if (b.priority !== a.priority) return b.priority - a.priority;
+        const aIsCatchAll = (a.rule.actionType || 'reply') === 'reply' && a.rule.matchType === 'any';
+        const bIsCatchAll = (b.rule.actionType || 'reply') === 'reply' && b.rule.matchType === 'any';
+        if (aIsCatchAll === bIsCatchAll) return 0;
+        return aIsCatchAll ? 1 : -1;
+      });
 
     const cooldownMs = Math.max(0, settings.cooldownSeconds) * 1000;
     const lastReplyAt = state.lastReplyByChat.get(normalizedRemote) || 0;
@@ -1083,7 +1089,9 @@ class BaileysManager {
           this.pushEvent(
             state,
             'auto_reply',
-            `Replied to keyword "${rule.keyword.slice(0, 32)}" in ${normalizedRemote.split('@')[0]}.`,
+            rule.matchType === 'any'
+              ? `Sent all-message auto-reply in ${normalizedRemote.split('@')[0]}.`
+              : `Replied to keyword "${rule.keyword.slice(0, 32)}" in ${normalizedRemote.split('@')[0]}.`,
           );
         } catch (err) {
           this.pushEvent(

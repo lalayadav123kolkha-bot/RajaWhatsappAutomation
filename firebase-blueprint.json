@@ -122,8 +122,8 @@
         },
         "matchType": {
           "type": "string",
-          "enum": ["exact", "contains"],
-          "description": "Whether incoming text must match exactly or contain any keyword."
+          "enum": ["exact", "contains", "any"],
+          "description": "Whether incoming text must match exactly, contain any keyword, or trigger on all messages."
         },
         "replyMessage": {
           "type": "string",

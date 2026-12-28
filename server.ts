@@ -48,7 +48,7 @@ const autoReplySchema = z
     id: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
     ownerId: z.string().min(1).max(VALIDATION_LIMITS.ID_MAX).regex(VALIDATION_PATTERNS.SAFE_ID),
     keyword: z.string().max(VALIDATION_LIMITS.KEYWORD_MAX),
-    matchType: z.enum(['exact', 'contains']),
+    matchType: z.enum(['exact', 'contains', 'any']),
     replyMessage: z.string().max(VALIDATION_LIMITS.MESSAGE_MAX),
     enabled: z.boolean(),
     triggerCount: z.number().min(0).max(1_000_000),
@@ -73,11 +73,14 @@ const autoReplySchema = z
     reactionEmoji: z.string().max(VALIDATION_LIMITS.EMOJI_MAX).optional(),
   })
   .refine(
-    (data) =>
-      (data.actionType || 'reply') === 'react'
-        ? Boolean((data.reactionEmoji || '').trim())
-        : data.keyword.trim().length > 0 && data.replyMessage.trim().length > 0,
-    { message: 'Reply rules require keyword and message; react rules require an emoji.' },
+    (data) => {
+      if ((data.actionType || 'reply') === 'react') {
+        return Boolean((data.reactionEmoji || '').trim());
+      }
+      const needsKeyword = data.matchType !== 'any';
+      return data.replyMessage.trim().length > 0 && (!needsKeyword || data.keyword.trim().length > 0);
+    },
+    { message: 'Reply rules require a message (and keyword unless set to All Messages); react rules require an emoji.' },
   );
 
 const autoForwardSchema = z.object({
@@ -323,6 +326,49 @@ async function bootstrap(): Promise<void> {
     res.status(404).json({ error: 'Endpoint not found.' });
   });
 
+  // Explicit SEO static file headers (ensures valid MIME types in dev & Render prod)
+  const resolvePublicFile = (filename: string): string => {
+    const distFile = path.resolve(process.cwd(), 'dist', filename);
+    if (IS_PRODUCTION && fs.existsSync(distFile)) return distFile;
+    return path.resolve(process.cwd(), 'public', filename);
+  };
+
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    const file = resolvePublicFile('robots.txt');
+    if (fs.existsSync(file)) {
+      res.type('text/plain; charset=utf-8').sendFile(file);
+      return;
+    }
+    res.status(404).end();
+  });
+
+  app.get('/sitemap.xml', (_req: Request, res: Response) => {
+    const file = resolvePublicFile('sitemap.xml');
+    if (fs.existsSync(file)) {
+      res.type('application/xml; charset=utf-8').sendFile(file);
+      return;
+    }
+    res.status(404).end();
+  });
+
+  app.get('/favicon.svg', (_req: Request, res: Response) => {
+    const file = resolvePublicFile('favicon.svg');
+    if (fs.existsSync(file)) {
+      res.type('image/svg+xml').setHeader('Cache-Control', 'public, max-age=604800').sendFile(file);
+      return;
+    }
+    res.status(404).end();
+  });
+
+  app.get('/googlec79f8e7dea3b0bab.html', (_req: Request, res: Response) => {
+    const file = resolvePublicFile('googlec79f8e7dea3b0bab.html');
+    if (fs.existsSync(file)) {
+      res.type('text/html; charset=utf-8').setHeader('Cache-Control', 'no-cache').sendFile(file);
+      return;
+    }
+    res.status(404).end();
+  });
+
   if (!IS_PRODUCTION) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -332,8 +378,18 @@ async function bootstrap(): Promise<void> {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
+      app.use(
+        express.static(distDir, {
+          maxAge: '1d',
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('index.html')) {
+              res.setHeader('Cache-Control', 'no-cache');
+            }
+          },
+        }),
+      );
       app.get('*', (_req: Request, res: Response) => {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }

@@ -106,9 +106,26 @@ export function AuthScreen({ theme, onToggleTheme, lang, onToggleLanguage, t }: 
   return (
     <div className="min-h-screen bg-[#f6f7f9] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
       {/* Editorial overview side */}
-      <div className="lg:w-[52%] bg-[#0f172a] dark:bg-[#060a14] text-white px-6 py-10 sm:px-10 lg:px-16 lg:py-16 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-800/80">
-        <div className="flex items-center justify-between">
-          <span className="text-lg font-semibold tracking-tight text-white">RelayDesk</span>
+      <section
+        id="features"
+        aria-label="RelayDesk WhatsApp automation features"
+        className="lg:w-[52%] bg-[#0f172a] dark:bg-[#060a14] text-white px-6 py-10 sm:px-10 lg:px-16 lg:py-16 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-slate-800/80"
+      >
+        <header className="flex items-center justify-between gap-3">
+          <a
+            href="/"
+            className="text-lg font-semibold tracking-tight text-white hover:text-emerald-300 transition-colors"
+          >
+            RelayDesk
+          </a>
+          <nav aria-label="Quick links" className="hidden sm:flex items-center gap-4 text-xs font-medium text-slate-300">
+            <a href="#features" className="hover:text-white transition-colors">
+              Features
+            </a>
+            <a href="#sign-in" className="hover:text-emerald-300 transition-colors">
+              Sign in
+            </a>
+          </nav>
           <div className="flex lg:hidden items-center gap-2">
             <button
               type="button"
@@ -128,65 +145,68 @@ export function AuthScreen({ theme, onToggleTheme, lang, onToggleLanguage, t }: 
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
-        </div>
+        </header>
 
         <div className="my-10 lg:my-0 max-w-xl space-y-7">
           <div className="space-y-3.5">
             <h1 className="text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-tight leading-[1.12] text-balance text-white">
               Quiet, safe WhatsApp automation.
             </h1>
-            <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-[52ch]">
-              Pair with an 8-digit code in seconds, schedule single reminders, auto-reply by keyword, and forward messages cleanly from any device.
+            <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-[54ch]">
+              Connect with an 8-digit pairing code, schedule messages for contacts and groups, set up Contains, Exact, or All-Message auto-replies with optional Gemini AI, and auto-forward updates to up to 5 chats from any device.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-5 border-t border-slate-800">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm font-medium text-white">
-                <KeyRound className="w-4 h-4 text-emerald-400 shrink-0" />
+            <article className="space-y-1">
+              <h3 className="flex items-center gap-2 text-sm font-medium text-white">
+                <KeyRound className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
                 <span>8-digit pairing code</span>
-              </div>
+              </h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                Link quickly without scanning QR codes.
+                Link WhatsApp quickly using a phone number code—no QR scan needed.
               </p>
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm font-medium text-white">
-                <Clock className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Single-message scheduler</span>
-              </div>
+            </article>
+            <article className="space-y-1">
+              <h3 className="flex items-center gap-2 text-sm font-medium text-white">
+                <Clock className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span>Contact &amp; group scheduler</span>
+              </h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                Schedule reminders to yourself or one contact safely.
+                Schedule reminders to one phone number or any WhatsApp group safely.
               </p>
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm font-medium text-white">
-                <MessageSquare className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Keyword auto-reply</span>
-              </div>
+            </article>
+            <article className="space-y-1">
+              <h3 className="flex items-center gap-2 text-sm font-medium text-white">
+                <MessageSquare className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span>Auto-reply &amp; AI fallback</span>
+              </h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                Exact or contains matching with instant toggles.
+                Match Contains, Exact, or All Messages—plus emoji reactions and Gemini AI.
               </p>
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm font-medium text-white">
-                <Forward className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Auto-forwarding</span>
-              </div>
+            </article>
+            <article className="space-y-1">
+              <h3 className="flex items-center gap-2 text-sm font-medium text-white">
+                <Forward className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span>Multi-target auto-forwarding</span>
+              </h3>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                Route incoming updates from a contact or group JID.
+                Route incoming chats or group messages to up to 5 target contacts or groups.
               </p>
-            </div>
+            </article>
           </div>
         </div>
 
-        <p className="text-xs text-slate-400">
-          Private account workspace · Bulk messaging disabled
-        </p>
-      </div>
+        <footer className="text-xs text-slate-400">
+          Private account workspace · Anti-ban rate limits · Bulk messaging disabled
+        </footer>
+      </section>
 
       {/* Right sign-in panel */}
-      <div className="flex-1 flex flex-col justify-between px-6 py-8 sm:px-10 lg:px-12">
+      <main
+        id="sign-in"
+        className="flex-1 flex flex-col justify-between px-6 py-8 sm:px-10 lg:px-12"
+      >
         <div className="hidden lg:flex justify-end gap-2">
           <button
             type="button"
@@ -372,7 +392,7 @@ export function AuthScreen({ theme, onToggleTheme, lang, onToggleLanguage, t }: 
         </div>
 
         <div className="hidden lg:block" />
-      </div>
+      </main>
 
       {/* Email/Password Login Help Modal */}
       {helpOpen && (

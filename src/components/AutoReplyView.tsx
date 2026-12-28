@@ -328,12 +328,16 @@ export function AutoReplyView({
     let finalEmoji = '👍';
 
     if (actionType === 'reply') {
-      const words = parseKeywords(keyword);
-      if (words.length === 0) {
-        setError(t.errKeywordEmpty);
-        return;
+      if (matchType === 'any') {
+        finalKeyword = '';
+      } else {
+        const words = parseKeywords(keyword);
+        if (words.length === 0) {
+          setError(t.errKeywordEmpty);
+          return;
+        }
+        finalKeyword = words.join(', ').slice(0, VALIDATION_LIMITS.KEYWORD_MAX);
       }
-      finalKeyword = words.join(', ').slice(0, VALIDATION_LIMITS.KEYWORD_MAX);
       finalReplyMessage = replyMessage.trim();
       if (!finalReplyMessage || finalReplyMessage.length > VALIDATION_LIMITS.MESSAGE_MAX) {
         setError(`Reply must be between 1 and ${VALIDATION_LIMITS.MESSAGE_MAX} characters.`);
@@ -882,8 +886,59 @@ export function AutoReplyView({
 
             {actionType === 'reply' ? (
               <div className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                  <div className="md:col-span-8 space-y-1.5">
+                <div className="space-y-2">
+                  <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+                    {t.matchTypeLabel}
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg min-h-[44px]">
+                    <button
+                      type="button"
+                      onClick={() => setMatchType('contains')}
+                      className={`py-2 px-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        matchType === 'contains'
+                          ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {t.matchContains}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMatchType('exact')}
+                      className={`py-2 px-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        matchType === 'exact'
+                          ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {t.matchExact}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMatchType('any');
+                        setError('');
+                      }}
+                      className={`py-2 px-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        matchType === 'any'
+                          ? 'bg-white dark:bg-slate-950 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {t.matchAllMessages}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                    {matchType === 'any'
+                      ? t.matchAllMessagesHint
+                      : matchType === 'exact'
+                        ? t.matchExactHint
+                        : t.matchContainsHint}
+                  </p>
+                </div>
+
+                {matchType !== 'any' && (
+                  <div className="space-y-1.5">
                     <label
                       htmlFor="reply-keyword"
                       className="block text-sm font-medium text-slate-700 dark:text-slate-300"
@@ -910,37 +965,7 @@ export function AutoReplyView({
                       </p>
                     )}
                   </div>
-
-                  <div className="md:col-span-4 space-y-1.5">
-                    <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-                      {t.matchTypeLabel}
-                    </span>
-                    <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg min-h-[44px]">
-                      <button
-                        type="button"
-                        onClick={() => setMatchType('contains')}
-                        className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                          matchType === 'contains'
-                            ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                        }`}
-                      >
-                        {t.matchContains}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMatchType('exact')}
-                        className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                          matchType === 'exact'
-                            ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                        }`}
-                      >
-                        {t.matchExact}
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                )}
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-sm">
@@ -1075,7 +1100,9 @@ export function AutoReplyView({
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium">
                         {isReact
                           ? `${t.badgeReact} ${rule.reactionEmoji || '👍'}`
-                          : t.badgeKeywordReply}
+                          : rule.matchType === 'any'
+                            ? t.badgeAllMessageReply
+                            : t.badgeKeywordReply}
                       </span>
                       <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                         {rule.triggerCount} {t.sentSuffix}
@@ -1092,12 +1119,18 @@ export function AutoReplyView({
                       </p>
                     ) : (
                       <div className="space-y-1">
-                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono break-words">
-                          {words.length > 0 ? words.join(' / ') : rule.keyword}{' '}
-                          <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
-                            ({rule.matchType === 'exact' ? t.matchExact : t.matchContains})
-                          </span>
-                        </p>
+                        {rule.matchType === 'any' ? (
+                          <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+                            {t.matchAllMessages}
+                          </p>
+                        ) : (
+                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono break-words">
+                            {words.length > 0 ? words.join(' / ') : rule.keyword}{' '}
+                            <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
+                              ({rule.matchType === 'exact' ? t.matchExact : t.matchContains})
+                            </span>
+                          </p>
+                        )}
                         <p className="text-sm text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
                           {rule.replyMessage}
                         </p>

@@ -338,6 +338,14 @@ export interface Translations {
   fwdInfoPoint1: string;
   fwdInfoPoint2: string;
   fwdInfoPoint3: string;
+
+  // All Messages & Contains Auto-Reply Modes
+  matchAllMessages: string;
+  matchAllMessagesHint: string;
+  matchContainsHint: string;
+  matchExactHint: string;
+  badgeAllMessageReply: string;
+  actionReplyHeadingLabel: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -665,6 +673,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     fwdInfoPoint1: 'Step 1: Choose the Source contact or group whose messages you want to forward.',
     fwdInfoPoint2: 'Step 2: Pick up to 5 target contacts or groups (or both mixed) where those messages should be delivered.',
     fwdInfoPoint3: 'Messages forward safely with a 2–4s typing pause and anti-ban rate limits. Toggle any rule ON or OFF anytime.',
+
+    matchAllMessages: 'All Messages',
+    matchAllMessagesHint: 'Replies automatically to every incoming message in this target—no keyword needed. Keyword rules at the same target take priority.',
+    matchContainsHint: 'Replies when the incoming message contains any of these words (comma-separated, e.g., hi, hello, price).',
+    matchExactHint: 'Replies only when the incoming message matches one of these words exactly.',
+    badgeAllMessageReply: 'All Messages Reply',
+    actionReplyHeadingLabel: 'Message Reply (Contains / All Messages)',
   },
   hi: {
     langToggleShort: 'EN',
@@ -990,5 +1005,12 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     fwdInfoPoint1: 'चरण 1: वह Source कॉन्टैक्ट या ग्रुप चुनें जिसके मैसेज आगे भेजने हैं।',
     fwdInfoPoint2: 'चरण 2: अधिकतम 5 Target कॉन्टैक्ट्स या ग्रुप्स चुनें जहाँ मैसेज फॉरवर्ड करने हैं।',
     fwdInfoPoint3: 'सभी मैसेज 2–4 सेकंड टाइपिंग पॉज़ और एंटी-बैन लिमिट के साथ सुरक्षित रूप से फॉरवर्ड होते हैं। नियम को कभी भी ON/OFF कर सकते हैं।',
+
+    matchAllMessages: 'सभी मैसेज',
+    matchAllMessagesHint: 'इस टारगेट में आने वाले हर नए मैसेज का अपने आप जवाब जाएगा—कीवर्ड लिखने की ज़रूरत नहीं। उसी टारगेट के कीवर्ड नियम पहले चलते हैं।',
+    matchContainsHint: 'जब मैसेज के अंदर इनमें से कोई भी शब्द शामिल हो (कॉमा से अलग करें, जैसे: hi, hello, price)।',
+    matchExactHint: 'केवल तभी जवाब जाएगा जब पूरा मैसेज इनमें से किसी शब्द से बिल्कुल मेल खाए।',
+    badgeAllMessageReply: 'सभी मैसेज रिप्लाई',
+    actionReplyHeadingLabel: 'मैसेज रिप्लाई (Contains / सभी मैसेज)',
   },
 };
