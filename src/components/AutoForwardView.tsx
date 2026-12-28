@@ -304,7 +304,13 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
     }
 
     let cleanFilterKeywords = '';
-    if (filterMode !== 'all') {
+    if (filterMode === 'greetings') {
+      const words = parseKeywords(filterKeywords.trim() || GREETINGS_PRESET_KEYWORDS);
+      cleanFilterKeywords = (words.join(', ') || GREETINGS_PRESET_KEYWORDS).slice(
+        0,
+        VALIDATION_LIMITS.KEYWORD_MAX,
+      );
+    } else if (filterMode !== 'all') {
       const words = parseKeywords(filterKeywords);
       if (words.length === 0) {
         setError(t.fwdFilterErrEmpty);
@@ -616,10 +622,11 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg min-h-[42px]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg min-h-[42px]">
               {(
                 [
                   { key: 'all', label: t.fwdFilterAll },
+                  { key: 'greetings', label: t.fwdFilterGreetings },
                   { key: 'contains', label: t.fwdFilterContains },
                   { key: 'exact', label: t.fwdFilterExact },
                 ] as const
@@ -629,15 +636,19 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
                   type="button"
                   onClick={() => {
                     setFilterMode(option.key);
+                    if (option.key === 'greetings' && !filterKeywords.trim()) {
+                      setFilterKeywords(GREETINGS_PRESET_KEYWORDS);
+                    }
                     setError('');
                   }}
-                  className={`py-2 px-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`py-2 px-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap inline-flex items-center justify-center gap-1 ${
                     filterMode === option.key
                       ? 'bg-white dark:bg-slate-950 text-emerald-700 dark:text-emerald-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
-                  {option.label}
+                  {option.key === 'greetings' && <Sparkles className="w-3.5 h-3.5 shrink-0" />}
+                  <span>{option.label}</span>
                 </button>
               ))}
             </div>
@@ -645,9 +656,11 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
               {filterMode === 'all'
                 ? t.fwdFilterAllHint
-                : filterMode === 'exact'
-                  ? t.fwdFilterExactHint
-                  : t.fwdFilterContainsHint}
+                : filterMode === 'greetings'
+                  ? t.fwdFilterGreetingsHint
+                  : filterMode === 'exact'
+                    ? t.fwdFilterExactHint
+                    : t.fwdFilterContainsHint}
             </p>
 
             {filterMode !== 'all' && (
@@ -657,19 +670,19 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
                     htmlFor="fwd-filter-keywords"
                     className="text-xs font-medium text-slate-700 dark:text-slate-300"
                   >
-                    {t.fwdFilterKeywordsLabel}
+                    {filterMode === 'greetings' ? t.fwdFilterGreetingsLabel : t.fwdFilterKeywordsLabel}
                   </label>
                   <button
                     type="button"
                     onClick={() => {
                       setFilterKeywords(GREETINGS_PRESET_KEYWORDS);
-                      if (filterMode === 'exact') setFilterMode('contains');
+                      if (filterMode === 'exact') setFilterMode('greetings');
                       setError('');
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:text-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800/80 rounded-md transition-colors cursor-pointer"
                   >
                     <Sparkles className="w-3 h-3 shrink-0" />
-                    {t.fwdFilterPresetGreetings}
+                    {filterMode === 'greetings' ? t.fwdFilterResetGreetings : t.fwdFilterPresetGreetings}
                   </button>
                 </div>
                 <input
@@ -785,13 +798,25 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium">
-                        <Filter className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${
+                          rule.filterMode === 'greetings'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {rule.filterMode === 'greetings' ? (
+                          <Sparkles className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <Filter className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        )}
                         {(rule.filterMode || 'all') === 'all'
                           ? t.fwdFilterAll
-                          : `${
-                              rule.filterMode === 'exact' ? t.fwdFilterExact : t.fwdFilterContains
-                            }: ${parseKeywords(rule.filterKeywords || '').join(' / ')}`}
+                          : rule.filterMode === 'greetings'
+                            ? t.fwdFilterGreetings
+                            : `${
+                                rule.filterMode === 'exact' ? t.fwdFilterExact : t.fwdFilterContains
+                              }: ${parseKeywords(rule.filterKeywords || '').join(' / ')}`}
                       </span>
                       <span className="text-slate-500 dark:text-slate-400 font-mono break-all">
                         {compactJidLabel(rule.sourceJid)} → {targets.length} {t.fwdTargetBadgeCount}{' '}

@@ -10,8 +10,9 @@ import makeWASocket, {
   type WASocket,
 } from '@whiskeysockets/baileys';
 import {
-  computeNextDailyIso,
+  computeNextOccurrenceIso,
   createDefaultAutoReplySettings,
+  isRecurringRepeatMode,
   extractJidDigits,
   formatPairingCode,
   matchesAutoReplyRule,
@@ -1610,8 +1611,13 @@ class BaileysManager {
           try {
             await this.sendWithHumanPresence(state, jid, job.message);
             const sentAtIso = new Date().toISOString();
-            if (job.repeatMode === 'daily') {
-              const nextScheduledForIso = computeNextDailyIso(job.scheduledForIso, Date.now());
+            if (isRecurringRepeatMode(job.repeatMode)) {
+              const mode = job.repeatMode || 'daily';
+              const nextScheduledForIso = computeNextOccurrenceIso(
+                job.scheduledForIso,
+                mode,
+                Date.now(),
+              );
               state.pendingOutcomes.set(job.id, {
                 id: job.id,
                 status: 'pending',
@@ -1625,7 +1631,7 @@ class BaileysManager {
               this.pushEvent(
                 state,
                 'scheduled',
-                `Delivered daily message to ${targetDisplay} (next: ${new Date(nextScheduledForIso).toLocaleString()}).`,
+                `Delivered ${mode} message to ${targetDisplay} (next: ${new Date(nextScheduledForIso).toLocaleString()}).`,
               );
             } else {
               state.pendingOutcomes.set(job.id, {
@@ -1638,13 +1644,18 @@ class BaileysManager {
             }
           } catch (err) {
             const message = err instanceof Error ? err.message : 'Delivery failed.';
-            // Keep pending if temporarily rate limited; otherwise mark failed (or retry next day if daily)
+            // Keep pending if temporarily rate limited; otherwise mark failed (or reschedule next cycle if recurring)
             if (message.includes('rate limit')) {
               state.processingJobIds.delete(job.id);
               break;
             }
-            if (job.repeatMode === 'daily') {
-              const nextScheduledForIso = computeNextDailyIso(job.scheduledForIso, Date.now());
+            if (isRecurringRepeatMode(job.repeatMode)) {
+              const mode = job.repeatMode || 'daily';
+              const nextScheduledForIso = computeNextOccurrenceIso(
+                job.scheduledForIso,
+                mode,
+                Date.now(),
+              );
               state.pendingOutcomes.set(job.id, {
                 id: job.id,
                 status: 'pending',
@@ -1656,7 +1667,7 @@ class BaileysManager {
               this.pushEvent(
                 state,
                 'scheduled',
-                `Daily message to ${job.recipientPhone} failed today (${message}); rescheduled for tomorrow.`,
+                `${mode} message to ${job.recipientPhone} failed (${message}); rescheduled for ${new Date(nextScheduledForIso).toLocaleString()}.`,
               );
             } else {
               state.pendingOutcomes.set(job.id, {

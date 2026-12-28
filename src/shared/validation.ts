@@ -40,7 +40,7 @@ export const VALIDATION_PATTERNS = {
 } as const;
 
 export const GREETINGS_PRESET_KEYWORDS =
-  'good morning, good night, good evening, hi, hello, namaste';
+  'good morning, good night, good evening, good afternoon, gm, gn, hi, hello, hey, namaste, salam, pranam';
 
 export function normalizePhoneDigits(input: string): string {
   return input.replace(/[^\d]/g, '');
@@ -106,9 +106,10 @@ export function extractJidDigits(value: string): string {
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
 export type ScheduledStatus = 'pending' | 'sent' | 'failed' | 'cancelled';
-export type ScheduleRepeatMode = 'once' | 'daily';
+export const SCHEDULE_REPEAT_MODES = ['once', 'daily', 'weekly', 'monthly', 'yearly'] as const;
+export type ScheduleRepeatMode = (typeof SCHEDULE_REPEAT_MODES)[number];
 export type MatchType = 'exact' | 'contains' | 'any';
-export type ForwardFilterMode = 'all' | 'contains' | 'exact';
+export type ForwardFilterMode = 'all' | 'greetings' | 'contains' | 'exact';
 export type RuleTargetType = 'all' | 'contact' | 'group' | 'group_member';
 export type RuleActionType = 'reply' | 'react';
 
@@ -284,6 +285,18 @@ export function matchesAutoReplyRule(
   });
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesGreetingWord(normalizedIncoming: string, keyword: string): boolean {
+  const needle = keyword.trim().toLowerCase();
+  if (!needle) return false;
+  // Use boundary matching so short greetings like "hi" or "gm" don't match "this" or "gmail".
+  const pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escapeRegExp(needle)}(?:$|[^\\p{L}\\p{N}])`, 'u');
+  return pattern.test(normalizedIncoming);
+}
+
 /**
  * Checks whether an incoming message should be forwarded under a rule's filter settings.
  */
@@ -293,10 +306,95 @@ export function matchesForwardRule(
   filterKeywords: string | undefined,
 ): boolean {
   const mode = filterMode || 'all';
+  const normalizedIncoming = incomingText.trim().toLowerCase();
+  if (!normalizedIncoming) return false;
+
   if (mode === 'all') {
-    return incomingText.trim().length > 0;
+    return true;
   }
+
+  if (mode === 'greetings') {
+    const keywords = parseKeywords(filterKeywords?.trim() || GREETINGS_PRESET_KEYWORDS);
+    if (keywords.length === 0) return false;
+    return keywords.some((word) => matchesGreetingWord(normalizedIncoming, word));
+  }
+
   return matchesAutoReplyRule(incomingText, filterKeywords || '', mode);
+}
+
+export function isRecurringRepeatMode(mode?: ScheduleRepeatMode): boolean {
+  return mode === 'daily' || mode === 'weekly' || mode === 'monthly' || mode === 'yearly';
+}
+
+function addMonthsClamped(date: Date, months: number, targetDay: number): Date {
+  const next = new Date(date.getTime());
+  next.setDate(1);
+  next.setMonth(next.getMonth() + months);
+  const lastDay = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate();
+  next.setDate(Math.min(targetDay, lastDay));
+  return next;
+}
+
+function addYearsClamped(date: Date, years: number, targetMonth: number, targetDay: number): Date {
+  const next = new Date(date.getTime());
+  next.setDate(1);
+  next.setFullYear(next.getFullYear() + years);
+  next.setMonth(targetMonth);
+  const lastDay = new Date(next.getFullYear(), targetMonth + 1, 0).getDate();
+  next.setDate(Math.min(targetDay, lastDay));
+  return next;
+}
+
+/**
+ * Advances a recurring scheduled ISO timestamp forward by one or more intervals
+ * until it sits strictly after `nowMs`, preserving the user's chosen time of day.
+ */
+export function computeNextOccurrenceIso(
+  currentScheduledIso: string,
+  repeatMode: ScheduleRepeatMode,
+  nowMs = Date.now(),
+): string {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const parsed = Date.parse(currentScheduledIso);
+  const baseDate = Number.isNaN(parsed) ? new Date(nowMs) : new Date(parsed);
+
+  if (repeatMode === 'weekly') {
+    const stepMs = 7 * dayMs;
+    let nextMs = baseDate.getTime() + stepMs;
+    while (nextMs <= nowMs) {
+      nextMs += stepMs;
+    }
+    return new Date(nextMs).toISOString();
+  }
+
+  if (repeatMode === 'monthly') {
+    const anchorDay = baseDate.getDate();
+    let count = 1;
+    let next = addMonthsClamped(baseDate, count, anchorDay);
+    while (next.getTime() <= nowMs && count < 1200) {
+      count += 1;
+      next = addMonthsClamped(baseDate, count, anchorDay);
+    }
+    return next.toISOString();
+  }
+
+  if (repeatMode === 'yearly') {
+    const anchorMonth = baseDate.getMonth();
+    const anchorDay = baseDate.getDate();
+    let count = 1;
+    let next = addYearsClamped(baseDate, count, anchorMonth, anchorDay);
+    while (next.getTime() <= nowMs && count < 200) {
+      count += 1;
+      next = addYearsClamped(baseDate, count, anchorMonth, anchorDay);
+    }
+    return next.toISOString();
+  }
+
+  let nextMs = baseDate.getTime() + dayMs;
+  while (nextMs <= nowMs) {
+    nextMs += dayMs;
+  }
+  return new Date(nextMs).toISOString();
 }
 
 /**
@@ -304,11 +402,5 @@ export function matchesForwardRule(
  * until it sits strictly after `nowMs`, preserving the user's chosen time of day.
  */
 export function computeNextDailyIso(currentScheduledIso: string, nowMs = Date.now()): string {
-  const dayMs = 24 * 60 * 60 * 1000;
-  const parsed = Date.parse(currentScheduledIso);
-  let nextMs = Number.isNaN(parsed) ? nowMs + dayMs : parsed + dayMs;
-  while (nextMs <= nowMs) {
-    nextMs += dayMs;
-  }
-  return new Date(nextMs).toISOString();
+  return computeNextOccurrenceIso(currentScheduledIso, 'daily', nowMs);
 }

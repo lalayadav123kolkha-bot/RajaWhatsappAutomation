@@ -15,6 +15,7 @@ import { FeatureInfoButton } from './FeatureInfoButton';
 import type { Translations } from '../i18n/translations';
 import {
   isGroupJid,
+  isRecurringRepeatMode,
   isValidScheduledRecipient,
   normalizeScheduledRecipient,
   VALIDATION_LIMITS,
@@ -234,7 +235,6 @@ export function SchedulerView({
     setTargetNormalized(normalized);
     setTargetDisplayLabel(label);
     setScheduledLocal(defaultDateTimeLocal());
-    setRepeatMode('once');
     setDailyTime(defaultDailyTime());
     setMessage('');
     setModalError('');
@@ -280,6 +280,9 @@ export function SchedulerView({
         return;
       }
       scheduledForIso = parsedDate.toISOString();
+      if (repeatMode !== 'once') {
+        repeatTimeValue = `${String(parsedDate.getHours()).padStart(2, '0')}:${String(parsedDate.getMinutes()).padStart(2, '0')}`;
+      }
     }
 
     const isSelf =
@@ -304,7 +307,20 @@ export function SchedulerView({
       setTargetDisplayLabel('');
       setMessage('');
       setScheduledLocal(defaultDateTimeLocal());
-      setNotice(repeatMode === 'daily' ? t.schedDailySaved : isSelf ? t.selfSaved : t.schedSaved);
+      setRepeatMode('once');
+      const savedNotice =
+        repeatMode === 'daily'
+          ? t.schedDailySaved
+          : repeatMode === 'weekly'
+            ? t.schedWeeklySaved
+            : repeatMode === 'monthly'
+              ? t.schedMonthlySaved
+              : repeatMode === 'yearly'
+                ? t.schedYearlySaved
+                : isSelf
+                  ? t.selfSaved
+                  : t.schedSaved;
+      setNotice(savedNotice);
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'Unable to save scheduled message.');
     } finally {
@@ -372,59 +388,101 @@ export function SchedulerView({
           </button>
         </div>
 
-        <form onSubmit={handleOpenOverlay} className="space-y-2">
-          <label
-            htmlFor="sched-phone"
-            className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-          >
-            {t.recipientPhoneOrGroupLabel}
-          </label>
-          <div className="flex flex-col sm:flex-row gap-3">
-            <input
-              id="sched-phone"
-              type="text"
-              required
-              value={recipientInput}
-              onChange={(e) => {
-                setRecipientInput(e.target.value);
-                setRecipientLabel('');
-                if (phoneError) setPhoneError('');
-                if (notice) setNotice('');
-              }}
-              placeholder="+919876543210 or 1203630...@g.us"
-              aria-invalid={Boolean(inlineRecipientError || phoneError)}
-              className={`flex-1 min-h-[44px] px-3.5 py-2 text-sm font-mono rounded-lg border outline-none transition-colors bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${
-                inlineRecipientError || phoneError
-                  ? 'border-red-500'
-                  : 'border-slate-300 dark:border-slate-700 focus:border-emerald-600 dark:focus:border-emerald-500'
-              }`}
-            />
-            <button
-              type="submit"
-              disabled={Boolean(inlineRecipientError)}
-              className="min-h-[44px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+        <form onSubmit={handleOpenOverlay} className="space-y-4">
+          <div className="space-y-2">
+            <label
+              htmlFor="sched-phone"
+              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
             >
-              <CalendarClock className="w-4 h-4 shrink-0" />
-              <span>{t.setTimeAndMessageBtn}</span>
-            </button>
+              {t.recipientPhoneOrGroupLabel}
+            </label>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                id="sched-phone"
+                type="text"
+                required
+                value={recipientInput}
+                onChange={(e) => {
+                  setRecipientInput(e.target.value);
+                  setRecipientLabel('');
+                  if (phoneError) setPhoneError('');
+                  if (notice) setNotice('');
+                }}
+                placeholder="+919876543210 or 1203630...@g.us"
+                aria-invalid={Boolean(inlineRecipientError || phoneError)}
+                className={`flex-1 min-h-[44px] px-3.5 py-2 text-sm font-mono rounded-lg border outline-none transition-colors bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${
+                  inlineRecipientError || phoneError
+                    ? 'border-red-500'
+                    : 'border-slate-300 dark:border-slate-700 focus:border-emerald-600 dark:focus:border-emerald-500'
+                }`}
+              />
+              <button
+                type="submit"
+                disabled={Boolean(inlineRecipientError)}
+                className="min-h-[44px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CalendarClock className="w-4 h-4 shrink-0" />
+                <span>{t.setTimeAndMessageBtn}</span>
+              </button>
+            </div>
+            {recipientLabel && !inlineRecipientError && (
+              <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium inline-flex items-center gap-1.5">
+                {isTargetGroup ? <Users className="w-3.5 h-3.5" /> : <MessageSquareText className="w-3.5 h-3.5" />}
+                <span>
+                  {isTargetGroup ? t.groupBadge : t.contactBadge}: {recipientLabel}
+                </span>
+              </p>
+            )}
+            {inlineRecipientError || phoneError ? (
+              <p role="alert" className="text-xs text-red-600 dark:text-red-400 leading-snug pt-0.5">
+                {inlineRecipientError || phoneError}
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug pt-0.5">
+                {t.recipientPhoneOrGroupHelper}
+              </p>
+            )}
           </div>
-          {recipientLabel && !inlineRecipientError && (
-            <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium inline-flex items-center gap-1.5">
-              {isTargetGroup ? <Users className="w-3.5 h-3.5" /> : <MessageSquareText className="w-3.5 h-3.5" />}
-              <span>
-                {isTargetGroup ? t.groupBadge : t.contactBadge}: {recipientLabel}
-              </span>
-            </p>
-          )}
-          {inlineRecipientError || phoneError ? (
-            <p role="alert" className="text-xs text-red-600 dark:text-red-400 leading-snug pt-0.5">
-              {inlineRecipientError || phoneError}
-            </p>
-          ) : (
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug pt-0.5">
-              {t.recipientPhoneOrGroupHelper}
-            </p>
-          )}
+
+          <div className="space-y-1.5">
+            <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+              {t.schedRepeatLabel}
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1.5 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
+              {(
+                [
+                  { key: 'once', label: t.schedRepeatOnce },
+                  { key: 'daily', label: t.schedRepeatDaily },
+                  { key: 'weekly', label: t.schedRepeatWeekly },
+                  { key: 'monthly', label: t.schedRepeatMonthly },
+                  { key: 'yearly', label: t.schedRepeatYearly },
+                ] as const
+              ).map((opt) => {
+                const active = repeatMode === opt.key;
+                const isRecurring = opt.key !== 'once';
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setRepeatMode(opt.key);
+                      if (phoneError) setPhoneError('');
+                    }}
+                    className={`min-h-[38px] py-2 px-2.5 text-xs font-medium rounded-md transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                      active
+                        ? isRecurring
+                          ? 'bg-white dark:bg-slate-950 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                          : 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {isRecurring && active && <Repeat className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </form>
 
         {notice && (
@@ -525,15 +583,25 @@ export function SchedulerView({
                       </td>
                       <td className="py-3.5 px-4 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
                         <div className="flex flex-col gap-1">
-                          {item.repeatMode === 'daily' && (
+                          {isRecurringRepeatMode(item.repeatMode) ? (
                             <span className="inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 font-sans font-semibold text-[11px]">
                               <Repeat className="w-3 h-3 shrink-0" />
-                              {t.schedDailyBadge}
+                              {item.repeatMode === 'weekly'
+                                ? t.schedWeeklyBadge
+                                : item.repeatMode === 'monthly'
+                                  ? t.schedMonthlyBadge
+                                  : item.repeatMode === 'yearly'
+                                    ? t.schedYearlyBadge
+                                    : t.schedDailyBadge}
                               {item.repeatTime ? ` · ${item.repeatTime}` : ''}
+                            </span>
+                          ) : (
+                            <span className="inline-flex w-fit items-center px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-sans font-medium text-[10px]">
+                              {t.schedOnceBadge}
                             </span>
                           )}
                           <span>{new Date(item.scheduledForIso).toLocaleString()}</span>
-                          {item.repeatMode === 'daily' && item.sentAtIso && (
+                          {isRecurringRepeatMode(item.repeatMode) && item.sentAtIso && (
                             <span className="text-[11px] text-slate-400 dark:text-slate-500 font-sans">
                               {t.schedLastSentPrefix} {new Date(item.sentAtIso).toLocaleDateString()}
                             </span>
@@ -745,36 +813,39 @@ export function SchedulerView({
                 <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">
                   {t.schedRepeatLabel}
                 </span>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg min-h-[42px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRepeatMode('once');
-                      setModalError('');
-                    }}
-                    className={`py-2 px-3 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer ${
-                      repeatMode === 'once'
-                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    {t.schedRepeatOnce}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRepeatMode('daily');
-                      setModalError('');
-                    }}
-                    className={`py-2 px-3 text-xs sm:text-sm font-medium rounded-md transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                      repeatMode === 'daily'
-                        ? 'bg-white dark:bg-slate-950 text-emerald-700 dark:text-emerald-400 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    <Repeat className="w-3.5 h-3.5 shrink-0" />
-                    {t.schedRepeatDaily}
-                  </button>
+                <div className="flex flex-wrap gap-1.5 p-1.5 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
+                  {(
+                    [
+                      { key: 'once', label: t.schedRepeatOnce },
+                      { key: 'daily', label: t.schedRepeatDaily },
+                      { key: 'weekly', label: t.schedRepeatWeekly },
+                      { key: 'monthly', label: t.schedRepeatMonthly },
+                      { key: 'yearly', label: t.schedRepeatYearly },
+                    ] as const
+                  ).map((opt) => {
+                    const active = repeatMode === opt.key;
+                    const isRecurring = opt.key !== 'once';
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setRepeatMode(opt.key);
+                          setModalError('');
+                        }}
+                        className={`flex-1 min-w-[92px] py-2 px-2.5 text-xs font-medium rounded-md transition-colors inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+                          active
+                            ? isRecurring
+                              ? 'bg-white dark:bg-slate-950 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                              : 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {isRecurring && active && <Repeat className="w-3 h-3 shrink-0" />}
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -815,7 +886,7 @@ export function SchedulerView({
                     htmlFor="sched-modal-time"
                     className="block text-sm font-medium text-slate-700 dark:text-slate-300"
                   >
-                    {t.dateTimeLabel}
+                    {repeatMode === 'once' ? t.dateTimeLabel : t.schedFirstSendLabel}
                   </label>
                   <input
                     id="sched-modal-time"
@@ -825,6 +896,27 @@ export function SchedulerView({
                     onChange={(e) => setScheduledLocal(e.target.value)}
                     className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
                   />
+                  {repeatMode !== 'once' &&
+                    (() => {
+                      const parsed = new Date(scheduledLocal);
+                      if (Number.isNaN(parsed.getTime())) return null;
+                      const timeStr = parsed.toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                      const hint =
+                        repeatMode === 'weekly'
+                          ? `${t.schedWeeklyHint} ${parsed.toLocaleDateString([], { weekday: 'long' })}, ${timeStr}`
+                          : repeatMode === 'monthly'
+                            ? `${t.schedMonthlyHint} ${parsed.getDate()}, ${timeStr}`
+                            : `${t.schedYearlyHint} ${parsed.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${timeStr}`;
+                      return (
+                        <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium inline-flex items-center gap-1.5">
+                          <Repeat className="w-3.5 h-3.5 shrink-0" />
+                          <span>{hint}</span>
+                        </p>
+                      );
+                    })()}
                 </div>
               )}
 

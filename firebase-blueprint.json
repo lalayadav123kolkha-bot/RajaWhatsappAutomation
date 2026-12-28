@@ -76,13 +76,13 @@
         },
         "repeatMode": {
           "type": "string",
-          "enum": ["once", "daily"],
-          "description": "Whether the schedule runs once or repeats daily at repeatTime."
+          "enum": ["once", "daily", "weekly", "monthly", "yearly"],
+          "description": "Whether the schedule runs once or repeats daily, weekly, monthly, or yearly."
         },
         "repeatTime": {
           "type": "string",
           "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
-          "description": "Local HH:MM time for daily repeating schedules."
+          "description": "Local HH:MM time for recurring schedules."
         },
         "status": {
           "type": "string",
@@ -243,13 +243,13 @@
         },
         "filterMode": {
           "type": "string",
-          "enum": ["all", "contains", "exact"],
-          "description": "Filter incoming messages: forward all, contains keyword, or exact match."
+          "enum": ["all", "greetings", "contains", "exact"],
+          "description": "Filter incoming messages: forward all, greetings only, contains keyword, or exact match."
         },
         "filterKeywords": {
           "type": "string",
           "maxLength": 120,
-          "description": "Comma-separated filter keywords (e.g. greetings) when filterMode is contains or exact."
+          "description": "Comma-separated filter keywords (e.g. greetings) when filterMode is greetings, contains, or exact."
         },
         "enabled": {
           "type": "boolean",

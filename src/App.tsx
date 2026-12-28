@@ -162,7 +162,13 @@ export default function App() {
             recipientLabel: typeof raw.recipientLabel === 'string' ? raw.recipientLabel : undefined,
             message: String(raw.message || ''),
             scheduledForIso: String(raw.scheduledForIso || ''),
-            repeatMode: raw.repeatMode === 'daily' ? 'daily' : 'once',
+            repeatMode:
+              raw.repeatMode === 'daily' ||
+              raw.repeatMode === 'weekly' ||
+              raw.repeatMode === 'monthly' ||
+              raw.repeatMode === 'yearly'
+                ? (raw.repeatMode as ScheduleRepeatMode)
+                : 'once',
             repeatTime: typeof raw.repeatTime === 'string' ? raw.repeatTime : undefined,
             status: (raw.status || 'pending') as ScheduledMessageRecord['status'],
             lastError: typeof raw.lastError === 'string' ? raw.lastError : undefined,
@@ -257,7 +263,9 @@ export default function App() {
             targetJids,
             targetLabels,
             filterMode:
-              raw.filterMode === 'contains' || raw.filterMode === 'exact'
+              raw.filterMode === 'greetings' ||
+              raw.filterMode === 'contains' ||
+              raw.filterMode === 'exact'
                 ? (raw.filterMode as ForwardFilterMode)
                 : 'all',
             filterKeywords: typeof raw.filterKeywords === 'string' ? raw.filterKeywords : '',
@@ -512,7 +520,7 @@ export default function App() {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    if (input.repeatMode === 'daily' && input.repeatTime) {
+    if (input.repeatMode !== 'once' && input.repeatTime) {
       docBody.repeatTime = input.repeatTime;
     }
     const cleanLabel = input.recipientLabel?.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX);

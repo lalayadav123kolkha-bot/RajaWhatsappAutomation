@@ -351,24 +351,42 @@ export interface Translations {
   fwdStep3Heading: string;
   fwdStep3Sub: string;
   fwdFilterAll: string;
+  fwdFilterGreetings: string;
   fwdFilterContains: string;
   fwdFilterExact: string;
   fwdFilterKeywordsLabel: string;
+  fwdFilterGreetingsLabel: string;
   fwdFilterKeywordsPlaceholder: string;
   fwdFilterPresetGreetings: string;
+  fwdFilterResetGreetings: string;
   fwdFilterAllHint: string;
+  fwdFilterGreetingsHint: string;
   fwdFilterContainsHint: string;
   fwdFilterExactHint: string;
   fwdFilterErrEmpty: string;
   schedRepeatLabel: string;
   schedRepeatOnce: string;
   schedRepeatDaily: string;
+  schedRepeatWeekly: string;
+  schedRepeatMonthly: string;
+  schedRepeatYearly: string;
   schedDailyTimeLabel: string;
+  schedFirstSendLabel: string;
   schedDailyNextPrefix: string;
   schedDailyToday: string;
   schedDailyTomorrow: string;
   schedDailyBadge: string;
+  schedWeeklyBadge: string;
+  schedMonthlyBadge: string;
+  schedYearlyBadge: string;
+  schedOnceBadge: string;
+  schedWeeklyHint: string;
+  schedMonthlyHint: string;
+  schedYearlyHint: string;
   schedDailySaved: string;
+  schedWeeklySaved: string;
+  schedMonthlySaved: string;
+  schedYearlySaved: string;
   schedDailyErrTime: string;
   schedLastSentPrefix: string;
 }
@@ -709,24 +727,42 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     fwdStep3Heading: 'Step 3 — Which Messages to Forward',
     fwdStep3Sub: 'Forward every message or only specific messages (such as greetings or keywords).',
     fwdFilterAll: 'All Messages',
+    fwdFilterGreetings: 'Greetings Only',
     fwdFilterContains: 'Contains Keyword',
     fwdFilterExact: 'Exact Match',
     fwdFilterKeywordsLabel: 'Filter keywords (comma-separated)',
+    fwdFilterGreetingsLabel: 'Greeting words matched (editable)',
     fwdFilterKeywordsPlaceholder: 'e.g. good morning, hi, hello, namaste',
     fwdFilterPresetGreetings: '+ Greetings',
+    fwdFilterResetGreetings: 'Reset Defaults',
     fwdFilterAllHint: 'Forwards every incoming text message from the selected source.',
+    fwdFilterGreetingsHint: 'Forwards only greeting messages (uses smart word matching so "hi" won\'t match "this" or "gm" won\'t match "gmail").',
     fwdFilterContainsHint: 'Forwards only messages that contain any of the words above (case-insensitive).',
     fwdFilterExactHint: 'Forwards only messages that match one of the words above exactly.',
     fwdFilterErrEmpty: 'Enter at least one filter keyword (or tap + Greetings), or select All Messages.',
     schedRepeatLabel: 'Repeat frequency',
-    schedRepeatOnce: 'One-Time',
+    schedRepeatOnce: 'Only this time',
     schedRepeatDaily: 'Daily',
+    schedRepeatWeekly: 'Weekly',
+    schedRepeatMonthly: 'Monthly',
+    schedRepeatYearly: 'Yearly',
     schedDailyTimeLabel: 'Daily send time',
+    schedFirstSendLabel: 'First send date & time',
     schedDailyNextPrefix: 'Next send:',
     schedDailyToday: 'Today at',
     schedDailyTomorrow: 'Tomorrow at',
     schedDailyBadge: 'Daily',
+    schedWeeklyBadge: 'Weekly',
+    schedMonthlyBadge: 'Monthly',
+    schedYearlyBadge: 'Yearly',
+    schedOnceBadge: 'One time',
+    schedWeeklyHint: 'Repeats automatically every week on',
+    schedMonthlyHint: 'Repeats automatically every month on day',
+    schedYearlyHint: 'Repeats automatically every year on',
     schedDailySaved: 'Daily scheduled message saved.',
+    schedWeeklySaved: 'Weekly scheduled message saved.',
+    schedMonthlySaved: 'Monthly scheduled message saved.',
+    schedYearlySaved: 'Yearly scheduled message saved.',
     schedDailyErrTime: 'Choose a valid time (HH:MM).',
     schedLastSentPrefix: 'Last sent:',
   },
@@ -1065,24 +1101,42 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     fwdStep3Heading: 'चरण 3 — कौन से मैसेज फॉरवर्ड करें',
     fwdStep3Sub: 'सभी मैसेज फॉरवर्ड करें या सिर्फ़ चुने हुए मैसेज (जैसे greetings या कोई खास शब्द)।',
     fwdFilterAll: 'सभी मैसेज',
+    fwdFilterGreetings: 'सिर्फ़ Greetings',
     fwdFilterContains: 'कीवर्ड शामिल हो',
     fwdFilterExact: 'सटीक मैच',
     fwdFilterKeywordsLabel: 'फ़िल्टर कीवर्ड (कॉमा से अलग करें)',
+    fwdFilterGreetingsLabel: 'Greeting शब्द (बदल सकते हैं)',
     fwdFilterKeywordsPlaceholder: 'जैसे: good morning, hi, hello, namaste',
     fwdFilterPresetGreetings: '+ Greetings',
+    fwdFilterResetGreetings: 'डिफ़ॉल्ट वापस लाएं',
     fwdFilterAllHint: 'चुने हुए सोर्स से आने वाले हर टेक्स्ट मैसेज को फॉरवर्ड करेगा।',
+    fwdFilterGreetingsHint: 'केवल greeting मैसेज फॉरवर्ड होंगे (स्मार्ट वर्ड मैचिंग से "hi" या "gm" सामान्य शब्दों में गलत ट्रिगर नहीं होते)।',
     fwdFilterContainsHint: 'केवल वही मैसेज फॉरवर्ड होंगे जिनमें ऊपर दिया गया कोई शब्द शामिल हो।',
     fwdFilterExactHint: 'केवल वही मैसेज फॉरवर्ड होंगे जो ऊपर दिए शब्द से बिल्कुल मेल खाएं।',
     fwdFilterErrEmpty: 'कम से कम एक फ़िल्टर कीवर्ड डालें (या + Greetings दबाएं), या सभी मैसेज चुनें।',
-    schedRepeatLabel: 'कब भेजें',
-    schedRepeatOnce: 'एक बार',
+    schedRepeatLabel: 'कब और कितनी बार भेजें',
+    schedRepeatOnce: 'सिर्फ़ एक बार',
     schedRepeatDaily: 'रोज़ाना (Daily)',
+    schedRepeatWeekly: 'साप्ताहिक (Weekly)',
+    schedRepeatMonthly: 'मासिक (Monthly)',
+    schedRepeatYearly: 'वार्षिक (Yearly)',
     schedDailyTimeLabel: 'रोज़ भेजने का समय',
+    schedFirstSendLabel: 'पहली बार भेजने की तारीख व समय',
     schedDailyNextPrefix: 'अगला मैसेज:',
     schedDailyToday: 'आज',
     schedDailyTomorrow: 'कल',
     schedDailyBadge: 'रोज़ाना',
+    schedWeeklyBadge: 'साप्ताहिक',
+    schedMonthlyBadge: 'मासिक',
+    schedYearlyBadge: 'वार्षिक',
+    schedOnceBadge: 'एक बार',
+    schedWeeklyHint: 'हर हफ्ते अपने आप जाएगा:',
+    schedMonthlyHint: 'हर महीने की इस तारीख को जाएगा:',
+    schedYearlyHint: 'हर साल इस तारीख को जाएगा:',
     schedDailySaved: 'रोज़ाना का शेड्यूल मैसेज सेव हो गया।',
+    schedWeeklySaved: 'साप्ताहिक (Weekly) शेड्यूल मैसेज सेव हो गया।',
+    schedMonthlySaved: 'मासिक (Monthly) शेड्यूल मैसेज सेव हो गया।',
+    schedYearlySaved: 'वार्षिक (Yearly) शेड्यूल मैसेज सेव हो गया।',
     schedDailyErrTime: 'सही समय (HH:MM) चुनें।',
     schedLastSentPrefix: 'पिछली बार भेजा गया:',
   },
