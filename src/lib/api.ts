@@ -12,9 +12,10 @@ import type {
 
 export interface SchedulerOutcome {
   id: string;
-  status: 'sent' | 'failed';
+  status: 'pending' | 'sent' | 'failed';
   lastError?: string;
   sentAtIso?: string;
+  nextScheduledForIso?: string;
 }
 
 export interface ActivityEvent {

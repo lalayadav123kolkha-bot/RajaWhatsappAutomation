@@ -10,10 +10,12 @@ import makeWASocket, {
   type WASocket,
 } from '@whiskeysockets/baileys';
 import {
+  computeNextDailyIso,
   createDefaultAutoReplySettings,
   extractJidDigits,
   formatPairingCode,
   matchesAutoReplyRule,
+  matchesForwardRule,
   normalizeJid,
   normalizePhoneDigits,
   resolveForwardTargets,
@@ -57,9 +59,10 @@ const silentLogger = pino({ level: 'silent' });
 
 export interface SchedulerOutcome {
   id: string;
-  status: 'sent' | 'failed';
+  status: 'pending' | 'sent' | 'failed';
   lastError?: string;
   sentAtIso?: string;
+  nextScheduledForIso?: string;
 }
 
 export interface ActivityEvent {
@@ -1156,6 +1159,7 @@ class BaileysManager {
       if (!rule.enabled) continue;
       const source = normalizeJid(rule.sourceJid);
       if (normalizedRemote !== source) continue;
+      if (!matchesForwardRule(text, rule.filterMode, rule.filterKeywords)) continue;
 
       const targets = resolveForwardTargets(rule).filter((entry) => entry.jid !== source);
       if (targets.length === 0) continue;
@@ -1529,27 +1533,63 @@ class BaileysManager {
           try {
             await this.sendWithHumanPresence(state, jid, job.message);
             const sentAtIso = new Date().toISOString();
-            state.pendingOutcomes.set(job.id, {
-              id: job.id,
-              status: 'sent',
-              sentAtIso,
-            });
-            job.status = 'sent';
-            this.pushEvent(state, 'scheduled', `Delivered scheduled message to ${targetDisplay}.`);
+            if (job.repeatMode === 'daily') {
+              const nextScheduledForIso = computeNextDailyIso(job.scheduledForIso, Date.now());
+              state.pendingOutcomes.set(job.id, {
+                id: job.id,
+                status: 'pending',
+                sentAtIso,
+                nextScheduledForIso,
+                lastError: '',
+              });
+              job.scheduledForIso = nextScheduledForIso;
+              job.status = 'pending';
+              job.sentAtIso = sentAtIso;
+              this.pushEvent(
+                state,
+                'scheduled',
+                `Delivered daily message to ${targetDisplay} (next: ${new Date(nextScheduledForIso).toLocaleString()}).`,
+              );
+            } else {
+              state.pendingOutcomes.set(job.id, {
+                id: job.id,
+                status: 'sent',
+                sentAtIso,
+              });
+              job.status = 'sent';
+              this.pushEvent(state, 'scheduled', `Delivered scheduled message to ${targetDisplay}.`);
+            }
           } catch (err) {
             const message = err instanceof Error ? err.message : 'Delivery failed.';
-            // Keep pending if temporarily rate limited; otherwise mark failed
+            // Keep pending if temporarily rate limited; otherwise mark failed (or retry next day if daily)
             if (message.includes('rate limit')) {
               state.processingJobIds.delete(job.id);
               break;
             }
-            state.pendingOutcomes.set(job.id, {
-              id: job.id,
-              status: 'failed',
-              lastError: message.slice(0, VALIDATION_LIMITS.ERROR_MAX),
-            });
-            job.status = 'failed';
-            this.pushEvent(state, 'scheduled', `Failed scheduled message to ${job.recipientPhone}: ${message}`);
+            if (job.repeatMode === 'daily') {
+              const nextScheduledForIso = computeNextDailyIso(job.scheduledForIso, Date.now());
+              state.pendingOutcomes.set(job.id, {
+                id: job.id,
+                status: 'pending',
+                nextScheduledForIso,
+                lastError: message.slice(0, VALIDATION_LIMITS.ERROR_MAX),
+              });
+              job.scheduledForIso = nextScheduledForIso;
+              job.status = 'pending';
+              this.pushEvent(
+                state,
+                'scheduled',
+                `Daily message to ${job.recipientPhone} failed today (${message}); rescheduled for tomorrow.`,
+              );
+            } else {
+              state.pendingOutcomes.set(job.id, {
+                id: job.id,
+                status: 'failed',
+                lastError: message.slice(0, VALIDATION_LIMITS.ERROR_MAX),
+              });
+              job.status = 'failed';
+              this.pushEvent(state, 'scheduled', `Failed scheduled message to ${job.recipientPhone}: ${message}`);
+            }
           }
         }
       }

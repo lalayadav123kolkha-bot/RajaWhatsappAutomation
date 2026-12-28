@@ -40,6 +40,8 @@ const scheduledMessageSchema = z.object({
   recipientLabel: z.string().max(VALIDATION_LIMITS.LABEL_MAX).optional(),
   message: z.string().min(VALIDATION_LIMITS.MESSAGE_MIN).max(VALIDATION_LIMITS.MESSAGE_MAX),
   scheduledForIso: z.string().min(10).max(VALIDATION_LIMITS.ISO_MAX),
+  repeatMode: z.enum(['once', 'daily']).optional(),
+  repeatTime: z.string().regex(VALIDATION_PATTERNS.TIME_HHMM).optional(),
   status: z.enum(['pending', 'sent', 'failed', 'cancelled']),
 });
 
@@ -113,9 +115,15 @@ const autoForwardSchema = z.object({
     .array(z.string().max(VALIDATION_LIMITS.LABEL_MAX))
     .max(VALIDATION_LIMITS.MAX_FORWARD_TARGETS)
     .optional(),
+  filterMode: z.enum(['all', 'contains', 'exact']).optional(),
+  filterKeywords: z.string().max(VALIDATION_LIMITS.KEYWORD_MAX).optional(),
   enabled: z.boolean(),
   forwardCount: z.number().min(0).max(1_000_000),
-});
+}).refine(
+  (data) =>
+    (data.filterMode || 'all') === 'all' || Boolean((data.filterKeywords || '').trim()),
+  { message: 'Filtered auto-forward rules require at least one keyword.' },
+);
 
 const targetEntrySchema = z.object({
   jid: z

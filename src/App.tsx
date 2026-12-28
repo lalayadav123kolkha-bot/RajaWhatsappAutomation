@@ -46,10 +46,12 @@ import {
   type AutoForwardRuleRecord,
   type AutoReplyRuleRecord,
   type AutoReplySettingsRecord,
+  type ForwardFilterMode,
   type MatchType,
   type RuleActionType,
   type RuleTargetType,
   type ScheduledMessageRecord,
+  type ScheduleRepeatMode,
   type SessionSnapshot,
   type TargetEntry,
 } from './shared/validation';
@@ -160,6 +162,8 @@ export default function App() {
             recipientLabel: typeof raw.recipientLabel === 'string' ? raw.recipientLabel : undefined,
             message: String(raw.message || ''),
             scheduledForIso: String(raw.scheduledForIso || ''),
+            repeatMode: raw.repeatMode === 'daily' ? 'daily' : 'once',
+            repeatTime: typeof raw.repeatTime === 'string' ? raw.repeatTime : undefined,
             status: (raw.status || 'pending') as ScheduledMessageRecord['status'],
             lastError: typeof raw.lastError === 'string' ? raw.lastError : undefined,
             sentAtIso: typeof raw.sentAtIso === 'string' ? raw.sentAtIso : undefined,
@@ -252,6 +256,11 @@ export default function App() {
             targetLabel: legacyTargetLabel || targetLabels[0] || '',
             targetJids,
             targetLabels,
+            filterMode:
+              raw.filterMode === 'contains' || raw.filterMode === 'exact'
+                ? (raw.filterMode as ForwardFilterMode)
+                : 'all',
+            filterKeywords: typeof raw.filterKeywords === 'string' ? raw.filterKeywords : '',
             enabled: Boolean(raw.enabled),
             forwardCount: typeof raw.forwardCount === 'number' ? raw.forwardCount : 0,
           };
@@ -396,7 +405,10 @@ export default function App() {
               status: outcome.status,
               updatedAt: serverTimestamp(),
             };
-            if (outcome.lastError) {
+            if (outcome.nextScheduledForIso) {
+              updateBody.scheduledForIso = outcome.nextScheduledForIso.slice(0, VALIDATION_LIMITS.ISO_MAX);
+            }
+            if (typeof outcome.lastError === 'string') {
               updateBody.lastError = outcome.lastError.slice(0, VALIDATION_LIMITS.ERROR_MAX);
             }
             if (outcome.sentAtIso) {
@@ -485,6 +497,8 @@ export default function App() {
     recipientLabel?: string;
     message: string;
     scheduledForIso: string;
+    repeatMode: ScheduleRepeatMode;
+    repeatTime?: string;
   }) {
     if (!uid) return;
     const path = `users/${uid}/scheduledMessages`;
@@ -493,10 +507,14 @@ export default function App() {
       recipientPhone: input.recipientPhone,
       message: input.message,
       scheduledForIso: input.scheduledForIso,
+      repeatMode: input.repeatMode,
       status: 'pending',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+    if (input.repeatMode === 'daily' && input.repeatTime) {
+      docBody.repeatTime = input.repeatTime;
+    }
     const cleanLabel = input.recipientLabel?.trim().slice(0, VALIDATION_LIMITS.LABEL_MAX);
     if (cleanLabel) {
       docBody.recipientLabel = cleanLabel;
@@ -622,6 +640,8 @@ export default function App() {
     sourceLabel: string;
     targetJids: string[];
     targetLabels: string[];
+    filterMode: ForwardFilterMode;
+    filterKeywords: string;
   }) {
     if (!uid) return;
     const path = `users/${uid}/autoForwards`;
@@ -638,6 +658,11 @@ export default function App() {
         targetLabel: cleanTargetLabels[0],
         targetJids: cleanTargetJids,
         targetLabels: cleanTargetLabels,
+        filterMode: input.filterMode,
+        filterKeywords:
+          input.filterMode === 'all'
+            ? ''
+            : input.filterKeywords.trim().slice(0, VALIDATION_LIMITS.KEYWORD_MAX),
         enabled: true,
         forwardCount: 0,
         createdAt: serverTimestamp(),

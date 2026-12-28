@@ -36,7 +36,11 @@ export const VALIDATION_PATTERNS = {
   WHATSAPP_JID: /^[0-9a-zA-Z._-]+@(s\.whatsapp\.net|g\.us)$/,
   WHATSAPP_GROUP_JID: /^[0-9a-zA-Z._-]+@g\.us$/,
   WHATSAPP_MEMBER_TARGET: /^(\+?[0-9]{7,15}|[0-9a-zA-Z._-]+@(s\.whatsapp\.net|lid))$/,
+  TIME_HHMM: /^([01]\d|2[0-3]):[0-5]\d$/,
 } as const;
+
+export const GREETINGS_PRESET_KEYWORDS =
+  'good morning, good night, good evening, hi, hello, namaste';
 
 export function normalizePhoneDigits(input: string): string {
   return input.replace(/[^\d]/g, '');
@@ -102,7 +106,9 @@ export function extractJidDigits(value: string): string {
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
 export type ScheduledStatus = 'pending' | 'sent' | 'failed' | 'cancelled';
+export type ScheduleRepeatMode = 'once' | 'daily';
 export type MatchType = 'exact' | 'contains' | 'any';
+export type ForwardFilterMode = 'all' | 'contains' | 'exact';
 export type RuleTargetType = 'all' | 'contact' | 'group' | 'group_member';
 export type RuleActionType = 'reply' | 'react';
 
@@ -120,6 +126,8 @@ export interface ScheduledMessageRecord {
   recipientLabel?: string;
   message: string;
   scheduledForIso: string;
+  repeatMode?: ScheduleRepeatMode;
+  repeatTime?: string;
   status: ScheduledStatus;
   lastError?: string;
   sentAtIso?: string;
@@ -151,6 +159,8 @@ export interface AutoForwardRuleRecord {
   targetLabel: string;
   targetJids?: string[];
   targetLabels?: string[];
+  filterMode?: ForwardFilterMode;
+  filterKeywords?: string;
   enabled: boolean;
   forwardCount: number;
 }
@@ -272,4 +282,33 @@ export function matchesAutoReplyRule(
       ? normalizedIncoming === needle
       : normalizedIncoming.includes(needle);
   });
+}
+
+/**
+ * Checks whether an incoming message should be forwarded under a rule's filter settings.
+ */
+export function matchesForwardRule(
+  incomingText: string,
+  filterMode: ForwardFilterMode | undefined,
+  filterKeywords: string | undefined,
+): boolean {
+  const mode = filterMode || 'all';
+  if (mode === 'all') {
+    return incomingText.trim().length > 0;
+  }
+  return matchesAutoReplyRule(incomingText, filterKeywords || '', mode);
+}
+
+/**
+ * Advances a daily scheduled ISO timestamp forward by whole 24-hour steps
+ * until it sits strictly after `nowMs`, preserving the user's chosen time of day.
+ */
+export function computeNextDailyIso(currentScheduledIso: string, nowMs = Date.now()): string {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const parsed = Date.parse(currentScheduledIso);
+  let nextMs = Number.isNaN(parsed) ? nowMs + dayMs : parsed + dayMs;
+  while (nextMs <= nowMs) {
+    nextMs += dayMs;
+  }
+  return new Date(nextMs).toISOString();
 }

@@ -71,12 +71,14 @@ service cloud.firestore {
 
     function isValidScheduledMessage(data, userId) {
       return data.keys().hasAll(['ownerId', 'recipientPhone', 'message', 'scheduledForIso', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'recipientPhone', 'recipientLabel', 'message', 'scheduledForIso', 'status', 'lastError', 'sentAtIso', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'recipientPhone', 'recipientLabel', 'message', 'scheduledForIso', 'repeatMode', 'repeatTime', 'status', 'lastError', 'sentAtIso', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && isValidRecipient(data.recipientPhone)
         && (!('recipientLabel' in data) || (data.recipientLabel is string && data.recipientLabel.size() <= 80))
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 1500
         && data.scheduledForIso is string && data.scheduledForIso.size() >= 10 && data.scheduledForIso.size() <= 40
+        && (!('repeatMode' in data) || data.repeatMode in ['once', 'daily'])
+        && (!('repeatTime' in data) || (data.repeatTime is string && data.repeatTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')))
         && data.status in ['pending', 'sent', 'failed', 'cancelled']
         && (!('lastError' in data) || (data.lastError is string && data.lastError.size() <= 400))
         && (!('sentAtIso' in data) || (data.sentAtIso is string && data.sentAtIso.size() <= 40))
@@ -160,8 +162,9 @@ service cloud.firestore {
     }
 
     function isValidAutoForward(data, userId) {
+      let fMode = ('filterMode' in data) ? data.filterMode : 'all';
       return data.keys().hasAll(['ownerId', 'sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'enabled', 'forwardCount', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'targetJids', 'targetLabels', 'enabled', 'forwardCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'targetJids', 'targetLabels', 'filterMode', 'filterKeywords', 'enabled', 'forwardCount', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && isValidJid(data.sourceJid)
         && data.sourceLabel is string && data.sourceLabel.size() <= 80
@@ -169,6 +172,9 @@ service cloud.firestore {
         && data.targetLabel is string && data.targetLabel.size() <= 80
         && (!('targetJids' in data) || isValidTargetJidList(data.targetJids))
         && (!('targetLabels' in data) || isValidTargetLabelList(data.targetLabels))
+        && fMode in ['all', 'contains', 'exact']
+        && (!('filterKeywords' in data) || (data.filterKeywords is string && data.filterKeywords.size() <= 120))
+        && (fMode == 'all' || (('filterKeywords' in data) && data.filterKeywords.size() >= 1))
         && data.enabled is bool
         && data.forwardCount is number && data.forwardCount >= 0 && data.forwardCount <= 1000000
         && data.createdAt is timestamp
@@ -245,7 +251,7 @@ service cloud.firestore {
             (incoming().status in ['sent', 'failed', 'cancelled']
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastError', 'sentAtIso', 'updatedAt']))
             || (incoming().status == 'pending'
-              && incoming().diff(existing()).affectedKeys().hasOnly(['recipientPhone', 'recipientLabel', 'message', 'scheduledForIso', 'updatedAt']))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['recipientPhone', 'recipientLabel', 'message', 'scheduledForIso', 'repeatMode', 'repeatTime', 'sentAtIso', 'lastError', 'updatedAt']))
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(messageId);
       }
@@ -307,7 +313,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
-            || incoming().diff(existing()).affectedKeys().hasOnly(['sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'targetJids', 'targetLabels', 'enabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['sourceJid', 'sourceLabel', 'targetJid', 'targetLabel', 'targetJids', 'targetLabels', 'filterMode', 'filterKeywords', 'enabled', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['forwardCount', 'updatedAt'])
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(ruleId);

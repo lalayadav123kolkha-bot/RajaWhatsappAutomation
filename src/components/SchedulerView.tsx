@@ -3,6 +3,7 @@ import {
   CalendarClock,
   MessageSquareText,
   RefreshCw,
+  Repeat,
   Search,
   Trash2,
   Users,
@@ -20,6 +21,7 @@ import {
   type RecentChatRecord,
   type ScheduledMessageRecord,
   type ScheduledStatus,
+  type ScheduleRepeatMode,
 } from '../shared/validation';
 
 interface SchedulerViewProps {
@@ -32,6 +34,8 @@ interface SchedulerViewProps {
     recipientLabel?: string;
     message: string;
     scheduledForIso: string;
+    repeatMode: ScheduleRepeatMode;
+    repeatTime?: string;
   }) => Promise<void>;
   onCancel: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -50,6 +54,33 @@ function defaultDateTimeLocal(): string {
   const d = new Date(Date.now() + 5 * 60_000);
   const offsetMs = d.getTimezoneOffset() * 60_000;
   return new Date(d.getTime() - offsetMs).toISOString().slice(0, 16);
+}
+
+function defaultDailyTime(): string {
+  const d = new Date(Date.now() + 10 * 60_000);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function nextOccurrenceForDailyTime(hhmm: string): { date: Date; isToday: boolean } | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const now = new Date();
+  const candidate = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    hours,
+    minutes,
+    0,
+    0,
+  );
+  if (candidate.getTime() > now.getTime() + 15_000) {
+    return { date: candidate, isToday: true };
+  }
+  candidate.setDate(candidate.getDate() + 1);
+  return { date: candidate, isToday: false };
 }
 
 function getRecipientValidationError(raw: string, t: Translations): string {
@@ -91,6 +122,8 @@ export function SchedulerView({
   const [phoneError, setPhoneError] = useState('');
   const [modalError, setModalError] = useState('');
   const [notice, setNotice] = useState('');
+  const [repeatMode, setRepeatMode] = useState<ScheduleRepeatMode>('once');
+  const [dailyTime, setDailyTime] = useState(defaultDailyTime);
 
   // Quick-picker state (Recent Chats & Groups)
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -201,6 +234,8 @@ export function SchedulerView({
     setTargetNormalized(normalized);
     setTargetDisplayLabel(label);
     setScheduledLocal(defaultDateTimeLocal());
+    setRepeatMode('once');
+    setDailyTime(defaultDailyTime());
     setMessage('');
     setModalError('');
     setModalOpen(true);
@@ -223,14 +258,28 @@ export function SchedulerView({
       return;
     }
 
-    const parsedDate = new Date(scheduledLocal);
-    if (Number.isNaN(parsedDate.getTime())) {
-      setModalError(t.errInvalidDate);
-      return;
-    }
-    if (parsedDate.getTime() < Date.now() - 30_000) {
-      setModalError(t.errFutureDate);
-      return;
+    let scheduledForIso = '';
+    let repeatTimeValue: string | undefined;
+
+    if (repeatMode === 'daily') {
+      const nextOcc = nextOccurrenceForDailyTime(dailyTime);
+      if (!nextOcc) {
+        setModalError(t.schedDailyErrTime);
+        return;
+      }
+      scheduledForIso = nextOcc.date.toISOString();
+      repeatTimeValue = dailyTime.trim();
+    } else {
+      const parsedDate = new Date(scheduledLocal);
+      if (Number.isNaN(parsedDate.getTime())) {
+        setModalError(t.errInvalidDate);
+        return;
+      }
+      if (parsedDate.getTime() < Date.now() - 30_000) {
+        setModalError(t.errFutureDate);
+        return;
+      }
+      scheduledForIso = parsedDate.toISOString();
     }
 
     const isSelf =
@@ -244,7 +293,9 @@ export function SchedulerView({
         recipientPhone: targetNormalized,
         recipientLabel: targetDisplayLabel.slice(0, VALIDATION_LIMITS.LABEL_MAX) || undefined,
         message: trimmedMsg,
-        scheduledForIso: parsedDate.toISOString(),
+        scheduledForIso,
+        repeatMode,
+        repeatTime: repeatTimeValue,
       });
       setModalOpen(false);
       setRecipientInput('');
@@ -253,7 +304,7 @@ export function SchedulerView({
       setTargetDisplayLabel('');
       setMessage('');
       setScheduledLocal(defaultDateTimeLocal());
-      setNotice(isSelf ? t.selfSaved : t.schedSaved);
+      setNotice(repeatMode === 'daily' ? t.schedDailySaved : isSelf ? t.selfSaved : t.schedSaved);
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'Unable to save scheduled message.');
     } finally {
@@ -473,7 +524,21 @@ export function SchedulerView({
                         )}
                       </td>
                       <td className="py-3.5 px-4 font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
-                        {new Date(item.scheduledForIso).toLocaleString()}
+                        <div className="flex flex-col gap-1">
+                          {item.repeatMode === 'daily' && (
+                            <span className="inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 font-sans font-semibold text-[11px]">
+                              <Repeat className="w-3 h-3 shrink-0" />
+                              {t.schedDailyBadge}
+                              {item.repeatTime ? ` · ${item.repeatTime}` : ''}
+                            </span>
+                          )}
+                          <span>{new Date(item.scheduledForIso).toLocaleString()}</span>
+                          {item.repeatMode === 'daily' && item.sentAtIso && (
+                            <span className="text-[11px] text-slate-400 dark:text-slate-500 font-sans">
+                              {t.schedLastSentPrefix} {new Date(item.sentAtIso).toLocaleDateString()}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td
                         className={`py-3.5 px-4 text-xs font-semibold whitespace-nowrap ${STATUS_TEXT_COLOR[item.status]}`}
@@ -677,21 +742,91 @@ export function SchedulerView({
 
             <form onSubmit={handleSubmitSchedule} className="p-5 sm:p-6 space-y-4">
               <div className="space-y-1.5">
-                <label
-                  htmlFor="sched-modal-time"
-                  className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-                >
-                  {t.dateTimeLabel}
-                </label>
-                <input
-                  id="sched-modal-time"
-                  type="datetime-local"
-                  required
-                  value={scheduledLocal}
-                  onChange={(e) => setScheduledLocal(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
-                />
+                <span className="block text-sm font-medium text-slate-700 dark:text-slate-300">
+                  {t.schedRepeatLabel}
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg min-h-[42px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRepeatMode('once');
+                      setModalError('');
+                    }}
+                    className={`py-2 px-3 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer ${
+                      repeatMode === 'once'
+                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {t.schedRepeatOnce}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRepeatMode('daily');
+                      setModalError('');
+                    }}
+                    className={`py-2 px-3 text-xs sm:text-sm font-medium rounded-md transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      repeatMode === 'daily'
+                        ? 'bg-white dark:bg-slate-950 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <Repeat className="w-3.5 h-3.5 shrink-0" />
+                    {t.schedRepeatDaily}
+                  </button>
+                </div>
               </div>
+
+              {repeatMode === 'daily' ? (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="sched-modal-daily-time"
+                    className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {t.schedDailyTimeLabel}
+                  </label>
+                  <input
+                    id="sched-modal-daily-time"
+                    type="time"
+                    required
+                    value={dailyTime}
+                    onChange={(e) => setDailyTime(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                  />
+                  {(() => {
+                    const nextOcc = nextOccurrenceForDailyTime(dailyTime);
+                    if (!nextOcc) return null;
+                    return (
+                      <p className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                        {t.schedDailyNextPrefix}{' '}
+                        {nextOcc.isToday ? t.schedDailyToday : t.schedDailyTomorrow}{' '}
+                        {nextOcc.date.toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    );
+                  })()}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="sched-modal-time"
+                    className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {t.dateTimeLabel}
+                  </label>
+                  <input
+                    id="sched-modal-time"
+                    type="datetime-local"
+                    required
+                    value={scheduledLocal}
+                    onChange={(e) => setScheduledLocal(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                  />
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-sm">

@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   ArrowRight,
   Check,
+  Filter,
   MessageSquareText,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   User,
   Users,
@@ -16,11 +18,14 @@ import { api } from '../lib/api';
 import { FeatureInfoButton } from './FeatureInfoButton';
 import type { Translations } from '../i18n/translations';
 import {
+  GREETINGS_PRESET_KEYWORDS,
   normalizeJid,
+  parseKeywords,
   resolveForwardTargets,
   VALIDATION_LIMITS,
   VALIDATION_PATTERNS,
   type AutoForwardRuleRecord,
+  type ForwardFilterMode,
   type RecentChatRecord,
   type TargetEntry,
 } from '../shared/validation';
@@ -33,6 +38,8 @@ interface AutoForwardViewProps {
     sourceLabel: string;
     targetJids: string[];
     targetLabels: string[];
+    filterMode: ForwardFilterMode;
+    filterKeywords: string;
   }) => Promise<void>;
   onToggle: (id: string, enabled: boolean) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -73,6 +80,10 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
   const [selectedTargets, setSelectedTargets] = useState<TargetEntry[]>([]);
   const [manualTargetInput, setManualTargetInput] = useState('');
   const [manualTargetLabel, setManualTargetLabel] = useState('');
+
+  // Step 3 — Per-rule message filter (All Messages | Contains | Exact)
+  const [filterMode, setFilterMode] = useState<ForwardFilterMode>('all');
+  const [filterKeywords, setFilterKeywords] = useState('');
 
   // Form feedback & busy state
   const [submitting, setSubmitting] = useState(false);
@@ -292,6 +303,16 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
       return;
     }
 
+    let cleanFilterKeywords = '';
+    if (filterMode !== 'all') {
+      const words = parseKeywords(filterKeywords);
+      if (words.length === 0) {
+        setError(t.fwdFilterErrEmpty);
+        return;
+      }
+      cleanFilterKeywords = words.join(', ').slice(0, VALIDATION_LIMITS.KEYWORD_MAX);
+    }
+
     setSubmitting(true);
     try {
       await onCreate({
@@ -301,12 +322,16 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
         targetLabels: finalTargets.map((entry) =>
           (entry.label || entry.jid.split('@')[0]).trim().slice(0, VALIDATION_LIMITS.LABEL_MAX),
         ),
+        filterMode,
+        filterKeywords: cleanFilterKeywords,
       });
       setSourceInput('');
       setSourceLabel('');
       setSelectedTargets([]);
       setManualTargetInput('');
       setManualTargetLabel('');
+      setFilterMode('all');
+      setFilterKeywords('');
       setNotice(t.fwdSaved);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save auto-forward rule.');
@@ -577,6 +602,97 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
             </div>
           </div>
 
+          {/* STEP 3 — Per-Rule Message Filter (All Messages | Contains | Exact + Greetings preset) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4 sm:p-5 space-y-3.5">
+            <div className="flex items-start gap-2.5">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-700 dark:bg-emerald-600 text-white text-xs font-semibold shrink-0 mt-0.5">
+                3
+              </span>
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {t.fwdStep3Heading}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">{t.fwdStep3Sub}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg min-h-[42px]">
+              {(
+                [
+                  { key: 'all', label: t.fwdFilterAll },
+                  { key: 'contains', label: t.fwdFilterContains },
+                  { key: 'exact', label: t.fwdFilterExact },
+                ] as const
+              ).map((option) => (
+                <button
+                  key={option.key}
+                  type="button"
+                  onClick={() => {
+                    setFilterMode(option.key);
+                    setError('');
+                  }}
+                  className={`py-2 px-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    filterMode === option.key
+                      ? 'bg-white dark:bg-slate-950 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
+              {filterMode === 'all'
+                ? t.fwdFilterAllHint
+                : filterMode === 'exact'
+                  ? t.fwdFilterExactHint
+                  : t.fwdFilterContainsHint}
+            </p>
+
+            {filterMode !== 'all' && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="fwd-filter-keywords"
+                    className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {t.fwdFilterKeywordsLabel}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterKeywords(GREETINGS_PRESET_KEYWORDS);
+                      if (filterMode === 'exact') setFilterMode('contains');
+                      setError('');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-800 dark:text-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800/80 rounded-md transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    {t.fwdFilterPresetGreetings}
+                  </button>
+                </div>
+                <input
+                  id="fwd-filter-keywords"
+                  type="text"
+                  maxLength={VALIDATION_LIMITS.KEYWORD_MAX}
+                  value={filterKeywords}
+                  onChange={(e) => setFilterKeywords(e.target.value)}
+                  placeholder={t.fwdFilterKeywordsPlaceholder}
+                  className="w-full min-h-[42px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none"
+                />
+                {parseKeywords(filterKeywords).length > 1 && (
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400 font-mono break-words">
+                    {t.matchesAnyPreview}{' '}
+                    <span className="font-semibold">
+                      {parseKeywords(filterKeywords).join(' · ')}
+                    </span>
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs text-slate-500 dark:text-slate-400">{t.antiBanNote}</p>
             <button
@@ -668,11 +784,21 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
                       </div>
                     </div>
 
-                    <p className="text-xs text-slate-500 dark:text-slate-400 font-mono break-all">
-                      {compactJidLabel(rule.sourceJid)} → {targets.length} {t.fwdTargetBadgeCount}{' '}
-                      · <span className="tabular-nums">{rule.forwardCount}</span>{' '}
-                      {t.forwardedSuffix}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium">
+                        <Filter className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        {(rule.filterMode || 'all') === 'all'
+                          ? t.fwdFilterAll
+                          : `${
+                              rule.filterMode === 'exact' ? t.fwdFilterExact : t.fwdFilterContains
+                            }: ${parseKeywords(rule.filterKeywords || '').join(' / ')}`}
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400 font-mono break-all">
+                        {compactJidLabel(rule.sourceJid)} → {targets.length} {t.fwdTargetBadgeCount}{' '}
+                        · <span className="tabular-nums">{rule.forwardCount}</span>{' '}
+                        {t.forwardedSuffix}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-3.5 shrink-0">

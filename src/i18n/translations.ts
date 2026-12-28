@@ -346,6 +346,31 @@ export interface Translations {
   matchExactHint: string;
   badgeAllMessageReply: string;
   actionReplyHeadingLabel: string;
+
+  // Auto-Forward Filter & Daily Schedule
+  fwdStep3Heading: string;
+  fwdStep3Sub: string;
+  fwdFilterAll: string;
+  fwdFilterContains: string;
+  fwdFilterExact: string;
+  fwdFilterKeywordsLabel: string;
+  fwdFilterKeywordsPlaceholder: string;
+  fwdFilterPresetGreetings: string;
+  fwdFilterAllHint: string;
+  fwdFilterContainsHint: string;
+  fwdFilterExactHint: string;
+  fwdFilterErrEmpty: string;
+  schedRepeatLabel: string;
+  schedRepeatOnce: string;
+  schedRepeatDaily: string;
+  schedDailyTimeLabel: string;
+  schedDailyNextPrefix: string;
+  schedDailyToday: string;
+  schedDailyTomorrow: string;
+  schedDailyBadge: string;
+  schedDailySaved: string;
+  schedDailyErrTime: string;
+  schedLastSentPrefix: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -680,6 +705,30 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     matchExactHint: 'Replies only when the incoming message matches one of these words exactly.',
     badgeAllMessageReply: 'All Messages Reply',
     actionReplyHeadingLabel: 'Message Reply (Contains / All Messages)',
+
+    fwdStep3Heading: 'Step 3 — Which Messages to Forward',
+    fwdStep3Sub: 'Forward every message or only specific messages (such as greetings or keywords).',
+    fwdFilterAll: 'All Messages',
+    fwdFilterContains: 'Contains Keyword',
+    fwdFilterExact: 'Exact Match',
+    fwdFilterKeywordsLabel: 'Filter keywords (comma-separated)',
+    fwdFilterKeywordsPlaceholder: 'e.g. good morning, hi, hello, namaste',
+    fwdFilterPresetGreetings: '+ Greetings',
+    fwdFilterAllHint: 'Forwards every incoming text message from the selected source.',
+    fwdFilterContainsHint: 'Forwards only messages that contain any of the words above (case-insensitive).',
+    fwdFilterExactHint: 'Forwards only messages that match one of the words above exactly.',
+    fwdFilterErrEmpty: 'Enter at least one filter keyword (or tap + Greetings), or select All Messages.',
+    schedRepeatLabel: 'Repeat frequency',
+    schedRepeatOnce: 'One-Time',
+    schedRepeatDaily: 'Daily',
+    schedDailyTimeLabel: 'Daily send time',
+    schedDailyNextPrefix: 'Next send:',
+    schedDailyToday: 'Today at',
+    schedDailyTomorrow: 'Tomorrow at',
+    schedDailyBadge: 'Daily',
+    schedDailySaved: 'Daily scheduled message saved.',
+    schedDailyErrTime: 'Choose a valid time (HH:MM).',
+    schedLastSentPrefix: 'Last sent:',
   },
   hi: {
     langToggleShort: 'EN',
@@ -1012,5 +1061,29 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     matchExactHint: 'केवल तभी जवाब जाएगा जब पूरा मैसेज इनमें से किसी शब्द से बिल्कुल मेल खाए।',
     badgeAllMessageReply: 'सभी मैसेज रिप्लाई',
     actionReplyHeadingLabel: 'मैसेज रिप्लाई (Contains / सभी मैसेज)',
+
+    fwdStep3Heading: 'चरण 3 — कौन से मैसेज फॉरवर्ड करें',
+    fwdStep3Sub: 'सभी मैसेज फॉरवर्ड करें या सिर्फ़ चुने हुए मैसेज (जैसे greetings या कोई खास शब्द)।',
+    fwdFilterAll: 'सभी मैसेज',
+    fwdFilterContains: 'कीवर्ड शामिल हो',
+    fwdFilterExact: 'सटीक मैच',
+    fwdFilterKeywordsLabel: 'फ़िल्टर कीवर्ड (कॉमा से अलग करें)',
+    fwdFilterKeywordsPlaceholder: 'जैसे: good morning, hi, hello, namaste',
+    fwdFilterPresetGreetings: '+ Greetings',
+    fwdFilterAllHint: 'चुने हुए सोर्स से आने वाले हर टेक्स्ट मैसेज को फॉरवर्ड करेगा।',
+    fwdFilterContainsHint: 'केवल वही मैसेज फॉरवर्ड होंगे जिनमें ऊपर दिया गया कोई शब्द शामिल हो।',
+    fwdFilterExactHint: 'केवल वही मैसेज फॉरवर्ड होंगे जो ऊपर दिए शब्द से बिल्कुल मेल खाएं।',
+    fwdFilterErrEmpty: 'कम से कम एक फ़िल्टर कीवर्ड डालें (या + Greetings दबाएं), या सभी मैसेज चुनें।',
+    schedRepeatLabel: 'कब भेजें',
+    schedRepeatOnce: 'एक बार',
+    schedRepeatDaily: 'रोज़ाना (Daily)',
+    schedDailyTimeLabel: 'रोज़ भेजने का समय',
+    schedDailyNextPrefix: 'अगला मैसेज:',
+    schedDailyToday: 'आज',
+    schedDailyTomorrow: 'कल',
+    schedDailyBadge: 'रोज़ाना',
+    schedDailySaved: 'रोज़ाना का शेड्यूल मैसेज सेव हो गया।',
+    schedDailyErrTime: 'सही समय (HH:MM) चुनें।',
+    schedLastSentPrefix: 'पिछली बार भेजा गया:',
   },
 };
