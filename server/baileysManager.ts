@@ -685,6 +685,28 @@ class BaileysManager {
             state.phoneNumber = `+${numberPart}`;
           }
         }
+
+        // Guard against two different app accounts connecting the exact same WhatsApp number simultaneously.
+        const connectedDigits = normalizePhoneDigits(state.phoneNumber);
+        if (connectedDigits) {
+          const conflictUser = this.findActiveUserByPhone(connectedDigits, uid);
+          if (conflictUser) {
+            console.warn(
+              `[Baileys:${conflictUser.uid}] Pausing duplicate session for ${state.phoneNumber}; superseded by ${uid}.`,
+            );
+            this.clearReconnectTimer(conflictUser);
+            this.teardownSocket(conflictUser);
+            conflictUser.status = 'disconnected';
+            conflictUser.pairingCode = '';
+            conflictUser.isFinalizingLink = false;
+            conflictUser.lastError = `Disconnected because ${state.phoneNumber} was linked on another account.`;
+            this.pushEvent(conflictUser, 'session', conflictUser.lastError);
+            void updateSupabaseSessionStatus(conflictUser.uid, 'disconnected').catch(() => {
+              // Best-effort cleanup
+            });
+          }
+        }
+
         void updateStatus('connected', state.phoneNumber);
         console.log(`[Baileys:${uid}] Connected as ${state.phoneNumber || 'linked device'}`);
         this.pushEvent(state, 'session', `WhatsApp connected (${state.phoneNumber || 'linked device'}).`);
@@ -751,10 +773,15 @@ class BaileysManager {
         }
 
         if (isLoggedOut) {
-          const msg = formatDisconnectReason(statusCode, reasonText);
+          const isStreamConflict = /conflict/i.test(reasonText);
+          const msg = isStreamConflict
+            ? `This WhatsApp number (${state.phoneNumber || 'linked device'}) conflicted with another active session or account. Keep only one account linked to this number, then reconnect if needed.`
+            : formatDisconnectReason(statusCode, reasonText);
+          this.clearReconnectTimer(state);
           state.status = 'disconnected';
           state.pairingCode = '';
           state.isFinalizingLink = false;
+          state.reconnectAttempts = 0;
           state.sock = null;
           state.lastError = msg;
           void deleteSupabaseSession(uid).catch(() => {
@@ -1202,6 +1229,19 @@ class BaileysManager {
    * Automatically restores all WhatsApp sessions persisted in Supabase with status = 'connected'
    * when the server boots (e.g., after a Render restart or deploy).
    */
+  private findActiveUserByPhone(phoneDigits: string, excludeUid: string): UserRuntimeState | null {
+    if (!phoneDigits) return null;
+    for (const [otherUid, otherState] of this.users.entries()) {
+      if (otherUid === excludeUid) continue;
+      if (otherState.status !== 'connected' && otherState.status !== 'connecting') continue;
+      const otherDigits = normalizePhoneDigits(otherState.phoneNumber || '');
+      if (otherDigits && otherDigits === phoneDigits) {
+        return otherState;
+      }
+    }
+    return null;
+  }
+
   async restoreConnectedSessions(): Promise<number> {
     if (!isSupabaseConfigured()) {
       console.log('[Baileys] Supabase env vars not set; skipping startup session restore.');
@@ -1211,7 +1251,7 @@ class BaileysManager {
     // Brief grace period on boot so a restarting/deploying sibling container closes its socket first
     await sleep(1500);
 
-    let users: Array<{ user_id: string; phone_number: string }> = [];
+    let users: Array<{ user_id: string; phone_number: string; updated_at?: string }> = [];
     try {
       users = await listConnectedSessionUsers();
     } catch (err) {
@@ -1224,10 +1264,40 @@ class BaileysManager {
       return 0;
     }
 
-    console.log(`[Baileys] Restoring ${users.length} connected WhatsApp session(s) from Supabase...`);
-    let started = 0;
+    // Deduplicate by normalized phone number (list is ordered newest-first by updated_at)
+    // so two accounts linked to the same WhatsApp number never fight and trigger code=401 conflict.
+    const seenPhones = new Map<string, string>();
+    const uniqueUsers: Array<{ user_id: string; phone_number: string }> = [];
 
     for (const row of users) {
+      const digits = normalizePhoneDigits(row.phone_number || '');
+      if (digits && seenPhones.has(digits)) {
+        const winnerUid = seenPhones.get(digits)!;
+        console.warn(
+          `[Baileys:${row.user_id}] Skipping duplicate session for +${digits} (already restoring newer account ${winnerUid}).`,
+        );
+        const dupState = this.getOrCreateState(row.user_id);
+        dupState.status = 'disconnected';
+        dupState.lastError = `WhatsApp +${digits} is already active under another account. Only one account can stay connected per number.`;
+        void updateSupabaseSessionStatus(row.user_id, 'disconnected').catch(() => {
+          // Best-effort cleanup so future restarts stay conflict-free
+        });
+        continue;
+      }
+      if (digits) {
+        seenPhones.set(digits, row.user_id);
+      }
+      uniqueUsers.push(row);
+    }
+
+    if (uniqueUsers.length === 0) {
+      return 0;
+    }
+
+    console.log(`[Baileys] Restoring ${uniqueUsers.length} connected WhatsApp session(s) from Supabase...`);
+    let started = 0;
+
+    for (const row of uniqueUsers) {
       const existing = this.users.get(row.user_id);
       if (existing && (existing.status === 'connected' || existing.status === 'connecting')) {
         continue;
@@ -1264,6 +1334,13 @@ class BaileysManager {
     const digits = normalizePhoneDigits(rawPhoneNumber);
     if (digits.length < 7 || digits.length > 15) {
       throw new Error('Enter a valid WhatsApp phone number including country code (7-15 digits).');
+    }
+
+    const activeOther = this.findActiveUserByPhone(digits, uid);
+    if (activeOther) {
+      throw new Error(
+        `+${digits} is already linked on another account. Disconnect it from that account first to prevent conflict errors.`,
+      );
     }
 
     const state = this.getOrCreateState(uid);

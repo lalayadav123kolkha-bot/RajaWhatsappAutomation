@@ -249,22 +249,23 @@ export async function updateSupabaseSessionStatus(
  * so the server can automatically restore them on startup.
  */
 export async function listConnectedSessionUsers(): Promise<
-  Array<{ user_id: string; phone_number: string }>
+  Array<{ user_id: string; phone_number: string; updated_at: string }>
 > {
   if (!isSupabaseConfigured()) return [];
 
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
     .from(TABLE_NAME)
-    .select('user_id, phone_number')
-    .eq('status', 'connected');
+    .select('user_id, phone_number, updated_at')
+    .eq('status', 'connected')
+    .order('updated_at', { ascending: false });
 
   if (error) {
     throw new Error(formatSupabaseError('Failed to query connected sessions from Supabase', error.message));
   }
 
   return (data || []).filter(
-    (row): row is { user_id: string; phone_number: string } =>
+    (row): row is { user_id: string; phone_number: string; updated_at: string } =>
       typeof row?.user_id === 'string' && VALIDATION_PATTERNS.SAFE_ID.test(row.user_id),
   );
 }
