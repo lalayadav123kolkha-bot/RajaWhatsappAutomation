@@ -304,7 +304,7 @@ export function MenuDrawer({
           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
             {isGuest ? t.guestAccountLabel : userEmail}
           </div>
-          {isGuest && onSignIn && (
+          {isGuest && !isConnected && onSignIn && (
             <button
               type="button"
               onClick={() => {
@@ -313,7 +313,7 @@ export function MenuDrawer({
               }}
               className="w-full min-h-[42px] px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>{t.guestSignInBtn}</span>
+              <span>{t.guestConnectBtn}</span>
             </button>
           )}
           <button

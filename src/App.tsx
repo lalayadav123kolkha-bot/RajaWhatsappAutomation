@@ -32,7 +32,6 @@ import { api } from './lib/api';
 import { useTheme } from './hooks/useTheme';
 import { useLanguage } from './hooks/useLanguage';
 import { AuthScreen } from './components/AuthScreen';
-import { GuestLoginModal, type GuestReminderReason } from './components/GuestLoginModal';
 import { HelpModal } from './components/HelpModal';
 import { MenuDrawer } from './components/MenuDrawer';
 import { PairingCard } from './components/PairingCard';
@@ -41,7 +40,6 @@ import { AutoReplyView, type CreateAutoReplyInput } from './components/AutoReply
 import { AutoForwardView } from './components/AutoForwardView';
 import {
   clearGuestWorkspace,
-  countGuestItems,
   hasGuestItems,
   isGuestSessionActive,
   loadGuestWorkspace,
@@ -100,22 +98,15 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [isGuestMode, setIsGuestMode] = useState(() => isGuestSessionActive());
-  const [authInitialMode, setAuthInitialMode] = useState<'google' | 'email'>('google');
-  const [guestReminderOpen, setGuestReminderOpen] = useState(false);
-  const [guestReminderReason, setGuestReminderReason] = useState<GuestReminderReason>('manual');
+  const [guestPairingModalOpen, setGuestPairingModalOpen] = useState(false);
   const [guestNotice, setGuestNotice] = useState('');
 
   const isPollingRef = useRef(false);
   const migratingGuestRef = useRef(false);
-  const guestPromptedCountRef = useRef<Set<number>>(new Set());
+  const guestAutoOpenedRef = useRef(false);
   const uid = user?.uid ?? '';
   const emailVerified = Boolean(user?.emailVerified);
   const isGuest = !user && isGuestMode;
-
-  const openGuestReminder = useCallback((reason: GuestReminderReason) => {
-    setGuestReminderReason(reason);
-    setGuestReminderOpen(true);
-  }, []);
 
   const persistGuestSnapshot = useCallback(
     (patch: {
@@ -136,16 +127,6 @@ export default function App() {
     [scheduledMessages, autoReplies, autoForwards, autoReplySettings],
   );
 
-  const maybePromptGuestAfterCreate = useCallback(
-    (nextTotal: number) => {
-      if ((nextTotal === 2 || nextTotal === 5) && !guestPromptedCountRef.current.has(nextTotal)) {
-        guestPromptedCountRef.current.add(nextTotal);
-        openGuestReminder('sync_reminder');
-      }
-    },
-    [openGuestReminder],
-  );
-
   // Track Firebase Auth readiness
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
@@ -154,7 +135,8 @@ export default function App() {
       if (nextUser) {
         setIsGuestMode(false);
         setGuestSessionActive(false);
-        setGuestReminderOpen(false);
+        setGuestPairingModalOpen(false);
+        guestAutoOpenedRef.current = false;
         return;
       }
       setSession(INITIAL_SESSION);
@@ -169,16 +151,41 @@ export default function App() {
         setAutoForwards(ws.autoForwards);
         setAutoReplySettings(ws.autoReplySettings);
         setIsGuestMode(true);
+        if (!guestAutoOpenedRef.current) {
+          guestAutoOpenedRef.current = true;
+          setGuestPairingModalOpen(true);
+        }
       } else {
         setScheduledMessages([]);
         setAutoReplies([]);
         setAutoReplySettings(createDefaultAutoReplySettings(''));
         setAutoForwards([]);
         setIsGuestMode(false);
+        setGuestPairingModalOpen(false);
+        guestAutoOpenedRef.current = false;
       }
     });
     return unsubscribe;
   }, []);
+
+  // Auto-close guest WhatsApp pairing popup once connected
+  useEffect(() => {
+    if (isGuest && session.status === 'connected' && guestPairingModalOpen) {
+      setGuestPairingModalOpen(false);
+    }
+  }, [isGuest, session.status, guestPairingModalOpen]);
+
+  // Allow Escape key to close guest pairing popup (when HelpModal is not on top)
+  useEffect(() => {
+    if (!guestPairingModalOpen || helpOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setGuestPairingModalOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [guestPairingModalOpen, helpOpen]);
 
   // Ensure owner profile document exists & auto-import any saved Guest Mode items
   useEffect(() => {
@@ -523,9 +530,9 @@ export default function App() {
     };
   }, [authReady, uid]);
 
-  // Keep live Baileys engine in sync with Firestore rules & pending single-recipient jobs
+  // Keep live Baileys engine in sync with Firestore/Guest rules & pending single-recipient jobs
   useEffect(() => {
-    if (!authReady || !uid) return;
+    if (!authReady || (!uid && !isGuest)) return;
     const timer = setTimeout(() => {
       void api
         .syncAutomation({
@@ -534,7 +541,7 @@ export default function App() {
           autoForwards,
           autoReplySettings: {
             ...autoReplySettings,
-            ownerId: uid,
+            ownerId: uid || 'guest',
           },
         })
         .catch(() => {
@@ -542,7 +549,7 @@ export default function App() {
         });
     }, 250);
     return () => clearTimeout(timer);
-  }, [authReady, uid, scheduledMessages, autoReplies, autoForwards, autoReplySettings]);
+  }, [authReady, uid, isGuest, scheduledMessages, autoReplies, autoForwards, autoReplySettings]);
 
   // Persist non-secret WhatsApp connection metadata into Firestore
   const persistSessionState = useCallback(
@@ -567,15 +574,98 @@ export default function App() {
     [uid, emailVerified],
   );
 
-  // Poll backend for live pairing status and Firestore outcome deltas
+  // Poll backend for live pairing status and Firestore/Guest outcome deltas
   const refreshSession = useCallback(async () => {
-    if (!uid || isPollingRef.current) return;
+    if ((!uid && !isGuest) || isPollingRef.current) return;
     isPollingRef.current = true;
     try {
       const payload = await api.getStatus();
       setSession(payload.session);
 
-      if (emailVerified) {
+      if (isGuest) {
+        const ackOutcomeIds: string[] = [];
+        const ackReplyIds: string[] = [];
+        const ackForwardIds: string[] = [];
+        const hasOutcomes = payload.schedulerOutcomes.length > 0;
+        const hasReplies = payload.replyDeltas.some((d) => d.count > 0);
+        const hasForwards = payload.forwardDeltas.some((d) => d.count > 0);
+
+        if (hasOutcomes || hasReplies || hasForwards) {
+          const ws = loadGuestWorkspace();
+          let nextSched = ws.scheduledMessages;
+          if (hasOutcomes) {
+            const outcomeMap = new Map(payload.schedulerOutcomes.map((o) => [o.id, o]));
+            nextSched = ws.scheduledMessages.map((item) => {
+              const outcome = outcomeMap.get(item.id);
+              if (!outcome) return item;
+              ackOutcomeIds.push(outcome.id);
+              return {
+                ...item,
+                status: outcome.status,
+                scheduledForIso: outcome.nextScheduledForIso
+                  ? outcome.nextScheduledForIso.slice(0, VALIDATION_LIMITS.ISO_MAX)
+                  : item.scheduledForIso,
+                lastError:
+                  typeof outcome.lastError === 'string'
+                    ? outcome.lastError.slice(0, VALIDATION_LIMITS.ERROR_MAX)
+                    : item.lastError,
+                sentAtIso: outcome.sentAtIso
+                  ? outcome.sentAtIso.slice(0, VALIDATION_LIMITS.ISO_MAX)
+                  : item.sentAtIso,
+              };
+            });
+            for (const o of payload.schedulerOutcomes) {
+              if (!ackOutcomeIds.includes(o.id)) ackOutcomeIds.push(o.id);
+            }
+          }
+
+          let nextReplies = ws.autoReplies;
+          if (hasReplies) {
+            const replyMap = new Map(payload.replyDeltas.map((d) => [d.id, d.count]));
+            nextReplies = ws.autoReplies.map((rule) => {
+              const inc = replyMap.get(rule.id) ?? 0;
+              if (inc <= 0) return rule;
+              ackReplyIds.push(rule.id);
+              return { ...rule, triggerCount: rule.triggerCount + inc };
+            });
+            for (const d of payload.replyDeltas) {
+              if (d.count > 0 && !ackReplyIds.includes(d.id)) ackReplyIds.push(d.id);
+            }
+          }
+
+          let nextForwards = ws.autoForwards;
+          if (hasForwards) {
+            const fwdMap = new Map(payload.forwardDeltas.map((d) => [d.id, d.count]));
+            nextForwards = ws.autoForwards.map((rule) => {
+              const inc = fwdMap.get(rule.id) ?? 0;
+              if (inc <= 0) return rule;
+              ackForwardIds.push(rule.id);
+              return { ...rule, forwardCount: rule.forwardCount + inc };
+            });
+            for (const d of payload.forwardDeltas) {
+              if (d.count > 0 && !ackForwardIds.includes(d.id)) ackForwardIds.push(d.id);
+            }
+          }
+
+          saveGuestWorkspace({
+            scheduledMessages: nextSched,
+            autoReplies: nextReplies,
+            autoForwards: nextForwards,
+            autoReplySettings: ws.autoReplySettings,
+          });
+          if (hasOutcomes) setScheduledMessages(nextSched);
+          if (hasReplies) setAutoReplies(nextReplies);
+          if (hasForwards) setAutoForwards(nextForwards);
+
+          if (ackOutcomeIds.length || ackReplyIds.length || ackForwardIds.length) {
+            await api.acknowledgeSync({
+              outcomeIds: ackOutcomeIds,
+              replyIds: ackReplyIds,
+              forwardIds: ackForwardIds,
+            });
+          }
+        }
+      } else if (emailVerified && uid) {
         const ackOutcomeIds: string[] = [];
         for (const outcome of payload.schedulerOutcomes) {
           const msgRef = doc(db, 'users', uid, 'scheduledMessages', outcome.id);
@@ -644,16 +734,16 @@ export default function App() {
       isPollingRef.current = false;
       setStatusLoaded(true);
     }
-  }, [uid, emailVerified]);
+  }, [uid, isGuest, emailVerified]);
 
   useEffect(() => {
-    if (!authReady || !uid) return;
+    if (!authReady || (!uid && !isGuest)) return;
     void refreshSession();
     const interval = setInterval(() => {
       void refreshSession();
     }, 4000);
     return () => clearInterval(interval);
-  }, [authReady, uid, refreshSession]);
+  }, [authReady, uid, isGuest, refreshSession]);
 
   async function handleDisconnect() {
     setDisconnecting(true);
@@ -694,8 +784,7 @@ export default function App() {
       };
       const nextList = [nextItem, ...scheduledMessages];
       setScheduledMessages(nextList);
-      const ws = persistGuestSnapshot({ scheduledMessages: nextList });
-      maybePromptGuestAfterCreate(countGuestItems(ws));
+      persistGuestSnapshot({ scheduledMessages: nextList });
       return;
     }
     if (!uid) return;
@@ -780,8 +869,7 @@ export default function App() {
       };
       const nextList = [nextItem, ...autoReplies];
       setAutoReplies(nextList);
-      const ws = persistGuestSnapshot({ autoReplies: nextList });
-      maybePromptGuestAfterCreate(countGuestItems(ws));
+      persistGuestSnapshot({ autoReplies: nextList });
       return;
     }
     if (!uid) return;
@@ -929,8 +1017,7 @@ export default function App() {
       };
       const nextList = [nextItem, ...autoForwards];
       setAutoForwards(nextList);
-      const ws = persistGuestSnapshot({ autoForwards: nextList });
-      maybePromptGuestAfterCreate(countGuestItems(ws));
+      persistGuestSnapshot({ autoForwards: nextList });
       return;
     }
     if (!uid) return;
@@ -1019,7 +1106,6 @@ export default function App() {
         lang={lang}
         onToggleLanguage={toggleLanguage}
         t={t}
-        initialMode={authInitialMode}
         onContinueAsGuest={() => {
           setGuestSessionActive(true);
           const ws = loadGuestWorkspace();
@@ -1028,6 +1114,8 @@ export default function App() {
           setAutoForwards(ws.autoForwards);
           setAutoReplySettings(ws.autoReplySettings);
           setIsGuestMode(true);
+          guestAutoOpenedRef.current = true;
+          setGuestPairingModalOpen(true);
         }}
       />
     );
@@ -1039,7 +1127,6 @@ export default function App() {
   const activeForwardsCount = autoForwards.filter((f) => f.enabled).length;
   const totalRepliesTriggered = autoReplies.reduce((sum, r) => sum + r.triggerCount, 0);
   const totalForwardsCount = autoForwards.reduce((sum, f) => sum + f.forwardCount, 0);
-  const totalGuestItems = scheduledMessages.length + autoReplies.length + autoForwards.length;
 
   const navItems: Array<{ key: TabKey; label: string; icon: typeof Clock; count: number }> = [
     { key: 'scheduler', label: t.tabSchedule, icon: Clock, count: pendingCount },
@@ -1070,16 +1157,6 @@ export default function App() {
           </a>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {isGuest && (
-              <button
-                type="button"
-                onClick={() => openGuestReminder('manual')}
-                className="min-h-[38px] px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {t.guestSignInBtn}
-              </button>
-            )}
-
             {/* Quick Language Switcher (EN / हिं) */}
             <button
               type="button"
@@ -1120,31 +1197,6 @@ export default function App() {
 
       {/* Main Mobile-First Workspace */}
       <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-6 sm:px-6 sm:py-8 flex flex-col gap-6">
-        {isGuest && (
-          <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <p className="text-xs sm:text-sm text-amber-950 dark:text-amber-100 leading-relaxed">
-              <span className="font-semibold">{t.guestBadge}: </span>
-              {t.guestBannerText}
-            </p>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => openGuestReminder('connect_whatsapp')}
-                className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-amber-950 dark:text-amber-100 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-slate-800 rounded-lg whitespace-nowrap cursor-pointer"
-              >
-                {t.guestConnectBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => openGuestReminder('manual')}
-                className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-lg whitespace-nowrap cursor-pointer"
-              >
-                {t.guestSignInBtn}
-              </button>
-            </div>
-          </div>
-        )}
-
         {guestNotice && (
           <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 rounded-xl px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-3">
             <span>{guestNotice}</span>
@@ -1213,23 +1265,27 @@ export default function App() {
               aria-label={t.statStatus}
               className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden"
             >
-              {isGuest ? (
+              {isGuest && !isConnected ? (
                 <button
                   type="button"
-                  onClick={() => openGuestReminder('connect_whatsapp')}
+                  onClick={() => setGuestPairingModalOpen(true)}
                   className="bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70 p-4 sm:p-5 flex flex-col justify-between gap-1.5 min-w-0 text-left transition-colors cursor-pointer"
                 >
                   <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
                     {t.statStatus}
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                        session.status === 'connecting' ? 'bg-amber-500' : 'bg-slate-400'
+                      }`}
+                    />
                     <span className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-                      {t.guestStatStatus}
+                      {session.status === 'connecting' ? t.statusConnecting : t.statusDisconnected}
                     </span>
                   </div>
                   <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 truncate">
-                    {t.guestStatSub} →
+                    {t.guestConnectBtn} →
                   </span>
                 </button>
               ) : (
@@ -1372,7 +1428,7 @@ export default function App() {
           setMenuOpen(false);
           setHelpOpen(true);
         }}
-        onSignIn={() => openGuestReminder('manual')}
+        onSignIn={() => setGuestPairingModalOpen(true)}
         onConnectOtherNumber={handleConnectOtherNumber}
         onDisconnectAndDelete={handleDisconnectAndDelete}
         onLogout={async () => {
@@ -1380,26 +1436,37 @@ export default function App() {
           if (isGuest) {
             setGuestSessionActive(false);
             setIsGuestMode(false);
-            setAuthInitialMode('google');
+            setGuestPairingModalOpen(false);
+            guestAutoOpenedRef.current = false;
             return;
           }
           await signOut(auth);
         }}
       />
 
-      {/* Guest Mode Sign-In Reminder Modal */}
-      <GuestLoginModal
-        open={guestReminderOpen}
-        reason={guestReminderReason}
-        guestItemCount={totalGuestItems}
-        t={t}
-        onClose={() => setGuestReminderOpen(false)}
-        onOpenEmailLogin={() => {
-          setAuthInitialMode('email');
-          setGuestSessionActive(false);
-          setIsGuestMode(false);
-        }}
-      />
+      {/* Guest Mode: Connect Your WhatsApp Number Popup */}
+      {isGuest && guestPairingModalOpen && !isConnected && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.connectHeading}
+          className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+          onClick={() => setGuestPairingModalOpen(false)}
+        >
+          <div className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+            <PairingCard
+              session={session}
+              t={t}
+              isModal={true}
+              title={t.connectHeading}
+              onClose={() => setGuestPairingModalOpen(false)}
+              onOpenHelp={() => setHelpOpen(true)}
+              onSessionRefresh={refreshSession}
+              onPersistSessionState={persistSessionState}
+            />
+          </div>
+        </div>
+      )}
 
       {/* How to Connect Step-by-Step Help Modal */}
       <HelpModal

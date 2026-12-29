@@ -9,6 +9,31 @@ import {
 
 const GUEST_ACTIVE_KEY = 'relaydesk_guest_active';
 const GUEST_DATA_KEY = 'relaydesk_guest_data';
+const GUEST_TOKEN_KEY = 'relaydesk_guest_token';
+
+function generateOpaqueToken(): string {
+  const bytes = new Uint8Array(32);
+  window.crypto.getRandomValues(bytes);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+export function getOrCreateGuestToken(): string {
+  try {
+    const existing = window.localStorage.getItem(GUEST_TOKEN_KEY);
+    if (existing && /^[A-Za-z0-9_-]{32,128}$/.test(existing)) {
+      return existing;
+    }
+    const created = generateOpaqueToken();
+    window.localStorage.setItem(GUEST_TOKEN_KEY, created);
+    return created;
+  } catch {
+    return generateOpaqueToken();
+  }
+}
 
 export interface GuestWorkspace {
   scheduledMessages: ScheduledMessageRecord[];

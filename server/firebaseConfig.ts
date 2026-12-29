@@ -1,9 +1,13 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Request, Response, NextFunction } from 'express';
 import { getApp, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { VALIDATION_PATTERNS } from '../src/shared/validation.ts';
+
+const GUEST_TOKEN_PREFIX = 'guest.';
+const GUEST_TOKEN_REGEX = /^[A-Za-z0-9_-]{32,128}$/;
 
 interface FirebaseAppletConfig {
   projectId?: string;
@@ -51,12 +55,15 @@ export interface AuthenticatedRequest extends Request {
     uid: string;
     email: string;
     emailVerified: boolean;
+    isGuest?: boolean;
   };
 }
 
 /**
- * Verifies the Firebase ID token from Authorization: Bearer <token>.
- * Uses only verifyIdToken(), which requires no IAM role and works on all Firebase projects.
+ * Verifies either:
+ * 1) A Firebase ID token (`Authorization: Bearer <jwt>`), or
+ * 2) A high-entropy guest session token (`Authorization: Bearer guest.<32..128 base64url chars>`),
+ *    mapped via SHA-256 to an isolated `guest_<24-hex>` namespace that can never collide with Firebase UIDs.
  */
 export async function requireFirebaseAuth(
   req: AuthenticatedRequest,
@@ -75,10 +82,27 @@ export async function requireFirebaseAuth(
     return;
   }
 
+  if (token.startsWith(GUEST_TOKEN_PREFIX)) {
+    const guestSecret = token.slice(GUEST_TOKEN_PREFIX.length);
+    if (!GUEST_TOKEN_REGEX.test(guestSecret)) {
+      res.status(401).json({ error: 'Invalid guest session token.' });
+      return;
+    }
+    const hash = crypto.createHash('sha256').update(guestSecret).digest('hex').slice(0, 24);
+    req.user = {
+      uid: `guest_${hash}`,
+      email: '',
+      emailVerified: false,
+      isGuest: true,
+    };
+    next();
+    return;
+  }
+
   try {
     const app = getAdminApp();
     const decoded = await getAuth(app).verifyIdToken(token);
-    if (!decoded.uid || !VALIDATION_PATTERNS.SAFE_ID.test(decoded.uid)) {
+    if (!decoded.uid || !VALIDATION_PATTERNS.SAFE_ID.test(decoded.uid) || decoded.uid.startsWith('guest_')) {
       res.status(401).json({ error: 'Invalid user identifier.' });
       return;
     }
@@ -87,6 +111,7 @@ export async function requireFirebaseAuth(
       uid: decoded.uid,
       email: typeof decoded.email === 'string' ? decoded.email : '',
       emailVerified: Boolean(decoded.email_verified),
+      isGuest: false,
     };
     next();
   } catch {

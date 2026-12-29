@@ -12,6 +12,7 @@ interface PairingCardProps {
   session: SessionSnapshot;
   t: Translations;
   isModal?: boolean;
+  title?: string;
   onClose?: () => void;
   onOpenHelp: () => void;
   onSessionRefresh: () => Promise<void>;
@@ -22,6 +23,7 @@ export function PairingCard({
   session,
   t,
   isModal = false,
+  title,
   onClose,
   onOpenHelp,
   onSessionRefresh,
@@ -86,7 +88,7 @@ export function PairingCard({
         <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              {isModal ? t.connectNewHeading : t.connectHeading}
+              {title || (isModal ? t.connectNewHeading : t.connectHeading)}
             </h1>
             <button
               type="button"

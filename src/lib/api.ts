@@ -1,4 +1,5 @@
 import { auth } from '../firebase';
+import { getOrCreateGuestToken, isGuestSessionActive } from './guestStore';
 import type {
   AutoForwardRuleRecord,
   AutoReplyRuleRecord,
@@ -33,17 +34,28 @@ export interface StatusApiResponse {
   recentEvents: ActivityEvent[];
 }
 
-async function authFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+async function resolveAuthHeader(): Promise<string | null> {
   const user = auth.currentUser;
-  if (!user) {
+  if (user) {
+    const token = await user.getIdToken();
+    return `Bearer ${token}`;
+  }
+  if (isGuestSessionActive()) {
+    return `Bearer guest.${getOrCreateGuestToken()}`;
+  }
+  return null;
+}
+
+async function authFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const authHeader = await resolveAuthHeader();
+  if (!authHeader) {
     throw new Error('Please sign in first.');
   }
-  const token = await user.getIdToken();
   const res = await fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
+      Authorization: authHeader,
       ...(options.headers || {}),
     },
   });
@@ -59,12 +71,12 @@ export const api = {
   getStatus: () => authFetch<StatusApiResponse>('/api/whatsapp/status'),
 
   getRecentChats: async (): Promise<{ chats: RecentChatRecord[] }> => {
-    if (!auth.currentUser) return { chats: [] };
+    if (!auth.currentUser && !isGuestSessionActive()) return { chats: [] };
     return authFetch<{ chats: RecentChatRecord[] }>('/api/whatsapp/recent-chats');
   },
 
   getGroupParticipants: async (groupJid: string): Promise<{ participants: GroupParticipantRecord[] }> => {
-    if (!auth.currentUser) return { participants: [] };
+    if (!auth.currentUser && !isGuestSessionActive()) return { participants: [] };
     return authFetch<{ participants: GroupParticipantRecord[] }>(
       `/api/whatsapp/group-participants?groupJid=${encodeURIComponent(groupJid)}`,
     );

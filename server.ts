@@ -240,8 +240,25 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  const guestPairRateBuckets = new Map<string, { count: number; windowStart: number }>();
+
   // Generate 8-digit pairing code (no QR scan required)
   app.post('/api/whatsapp/pair', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    if (req.user?.isGuest) {
+      const ip = req.ip || 'unknown';
+      const now = Date.now();
+      const windowMs = 15 * 60 * 1000;
+      const bucket = guestPairRateBuckets.get(ip);
+      if (!bucket || now - bucket.windowStart > windowMs) {
+        guestPairRateBuckets.set(ip, { count: 1, windowStart: now });
+      } else if (bucket.count >= 6) {
+        res.status(429).json({ error: 'Too many pairing requests. Please wait a few minutes and try again.' });
+        return;
+      } else {
+        bucket.count += 1;
+      }
+    }
+
     const parsed = pairSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Enter a valid WhatsApp number with country code (e.g. +15551234567).' });
@@ -279,14 +296,25 @@ async function bootstrap(): Promise<void> {
     }
 
     const uid = req.user!.uid;
-    // Enforce strict tenant isolation: never accept rules owned by another UID
-    const scheduledMessages = parsed.data.scheduledMessages.filter((item) => item.ownerId === uid);
-    const autoReplies = parsed.data.autoReplies.filter((item) => item.ownerId === uid);
-    const autoForwards = parsed.data.autoForwards.filter((item) => item.ownerId === uid);
-    const autoReplySettings =
-      parsed.data.autoReplySettings && parsed.data.autoReplySettings.ownerId === uid
-        ? parsed.data.autoReplySettings
-        : undefined;
+    const isGuestUser = Boolean(req.user?.isGuest);
+    // Enforce strict tenant isolation: Firebase users only sync their own UID;
+    // guest payloads are rewritten to the server-derived SHA-256 guest UID.
+    const scheduledMessages = isGuestUser
+      ? parsed.data.scheduledMessages.map((item) => ({ ...item, ownerId: uid }))
+      : parsed.data.scheduledMessages.filter((item) => item.ownerId === uid);
+    const autoReplies = isGuestUser
+      ? parsed.data.autoReplies.map((item) => ({ ...item, ownerId: uid }))
+      : parsed.data.autoReplies.filter((item) => item.ownerId === uid);
+    const autoForwards = isGuestUser
+      ? parsed.data.autoForwards.map((item) => ({ ...item, ownerId: uid }))
+      : parsed.data.autoForwards.filter((item) => item.ownerId === uid);
+    const autoReplySettings = parsed.data.autoReplySettings
+      ? isGuestUser
+        ? { ...parsed.data.autoReplySettings, ownerId: uid }
+        : parsed.data.autoReplySettings.ownerId === uid
+          ? parsed.data.autoReplySettings
+          : undefined
+      : undefined;
 
     baileysManager.syncUserAutomation(uid, {
       scheduledMessages,
