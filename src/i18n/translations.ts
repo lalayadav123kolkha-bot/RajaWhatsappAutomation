@@ -389,6 +389,28 @@ export interface Translations {
   schedYearlySaved: string;
   schedDailyErrTime: string;
   schedLastSentPrefix: string;
+
+  // Guest Mode
+  guestStartBtn: string;
+  guestStartHint: string;
+  guestBadge: string;
+  guestStatStatus: string;
+  guestStatSub: string;
+  guestBannerText: string;
+  guestSignInBtn: string;
+  guestConnectBtn: string;
+  guestModalTitleConnect: string;
+  guestModalDescConnect: string;
+  guestModalTitleReminder: string;
+  guestModalDescReminder: string;
+  guestModalTitleSave: string;
+  guestModalDescSave: string;
+  guestAutoImportNote: string;
+  guestEmailSignInBtn: string;
+  guestKeepBrowsing: string;
+  guestExitBtn: string;
+  guestAccountLabel: string;
+  guestImportedNotice: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -765,6 +787,27 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     schedYearlySaved: 'Yearly scheduled message saved.',
     schedDailyErrTime: 'Choose a valid time (HH:MM).',
     schedLastSentPrefix: 'Last sent:',
+
+    guestStartBtn: 'Start as Guest',
+    guestStartHint: 'Try the full dashboard without signing in. Sign in anytime later to save & connect WhatsApp.',
+    guestBadge: 'Guest Mode',
+    guestStatStatus: 'Guest Mode',
+    guestStatSub: 'Sign in to link',
+    guestBannerText: 'You are in Guest Mode. Your schedules and rules are saved only on this device.',
+    guestSignInBtn: 'Sign In & Save',
+    guestConnectBtn: 'Connect WhatsApp',
+    guestModalTitleConnect: 'Sign in to connect WhatsApp',
+    guestModalDescConnect: 'Create a free account or sign in to link your WhatsApp number and run automations 24/7.',
+    guestModalTitleReminder: 'Save your work to the cloud',
+    guestModalDescReminder: 'item(s) created in Guest Mode. Sign in now so your rules stay synced and run automatically.',
+    guestModalTitleSave: 'Sign in to unlock full sync',
+    guestModalDescSave: 'Keep your schedules, auto-replies, and auto-forwards safely backed up and linked to WhatsApp.',
+    guestAutoImportNote: 'Good news: everything you set up in Guest Mode will be imported automatically after you sign in.',
+    guestEmailSignInBtn: 'Sign in with Email',
+    guestKeepBrowsing: 'Continue as Guest for now',
+    guestExitBtn: 'Exit Guest Mode',
+    guestAccountLabel: 'Guest session (local only)',
+    guestImportedNotice: 'Guest Mode items imported to your account.',
   },
   hi: {
     langToggleShort: 'EN',
@@ -1139,5 +1182,26 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     schedYearlySaved: 'वार्षिक (Yearly) शेड्यूल मैसेज सेव हो गया।',
     schedDailyErrTime: 'सही समय (HH:MM) चुनें।',
     schedLastSentPrefix: 'पिछली बार भेजा गया:',
+
+    guestStartBtn: 'गेस्ट के रूप में शुरू करें (Start as Guest)',
+    guestStartHint: 'बिना लॉगिन किए पूरा डैशबोर्ड इस्तेमाल करें। बाद में कभी भी लॉगिन करके डेटा सेव और WhatsApp कनेक्ट करें।',
+    guestBadge: 'गेस्ट मोड',
+    guestStatStatus: 'गेस्ट मोड',
+    guestStatSub: 'लिंक करने हेतु लॉगिन करें',
+    guestBannerText: 'आप अभी गेस्ट मोड में हैं। आपके शेड्यूल और नियम केवल इसी डिवाइस पर सेव हैं।',
+    guestSignInBtn: 'लॉगिन करें और सेव करें',
+    guestConnectBtn: 'WhatsApp कनेक्ट करें',
+    guestModalTitleConnect: 'WhatsApp कनेक्ट करने के लिए लॉगिन करें',
+    guestModalDescConnect: 'अपना WhatsApp नंबर लिंक करने और 24/7 ऑटोमेशन चलाने के लिए फ्री लॉगिन करें।',
+    guestModalTitleReminder: 'अपना काम क्लाउड में सुरक्षित करें',
+    guestModalDescReminder: 'आइटम गेस्ट मोड में सेव हैं। अभी लॉगिन करें ताकि आपके नियम सुरक्षित रहें और अपने आप चलें।',
+    guestModalTitleSave: 'लॉगिन करके फुल सिंक चालू करें',
+    guestModalDescSave: 'अपने शेड्यूल, ऑटो-रिप्लाई और ऑटो-फॉरवर्ड नियमों को सुरक्षित सेव करें और WhatsApp से जोड़ें।',
+    guestAutoImportNote: 'बढ़िया बात: आपने गेस्ट मोड में जो भी बनाया है, लॉगिन करते ही वह आपके अकाउंट में अपने आप आ जाएगा।',
+    guestEmailSignInBtn: 'ईमेल से लॉगिन करें',
+    guestKeepBrowsing: 'अभी गेस्ट मोड में जारी रखें',
+    guestExitBtn: 'गेस्ट मोड से बाहर निकलें',
+    guestAccountLabel: 'गेस्ट सेशन (सिर्फ़ लोकल)',
+    guestImportedNotice: 'गेस्ट मोड के नियम आपके अकाउंट में सफलतापूर्वक इम्पोर्ट हो गए।',
   },
 };

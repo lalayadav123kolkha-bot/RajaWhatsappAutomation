@@ -58,12 +58,17 @@ async function authFetch<T>(url: string, options: RequestInit = {}): Promise<T> 
 export const api = {
   getStatus: () => authFetch<StatusApiResponse>('/api/whatsapp/status'),
 
-  getRecentChats: () => authFetch<{ chats: RecentChatRecord[] }>('/api/whatsapp/recent-chats'),
+  getRecentChats: async (): Promise<{ chats: RecentChatRecord[] }> => {
+    if (!auth.currentUser) return { chats: [] };
+    return authFetch<{ chats: RecentChatRecord[] }>('/api/whatsapp/recent-chats');
+  },
 
-  getGroupParticipants: (groupJid: string) =>
-    authFetch<{ participants: GroupParticipantRecord[] }>(
+  getGroupParticipants: async (groupJid: string): Promise<{ participants: GroupParticipantRecord[] }> => {
+    if (!auth.currentUser) return { participants: [] };
+    return authFetch<{ participants: GroupParticipantRecord[] }>(
       `/api/whatsapp/group-participants?groupJid=${encodeURIComponent(groupJid)}`,
-    ),
+    );
+  },
 
   requestPairingCode: (phoneNumber: string) =>
     authFetch<{ pairingCode: string; formattedCode: string; status: ConnectionStatus }>(

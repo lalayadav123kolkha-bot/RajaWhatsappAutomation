@@ -20,11 +20,13 @@ interface MenuDrawerProps {
   lang: Language;
   t: Translations;
   userEmail: string;
+  isGuest?: boolean;
   disconnecting: boolean;
   onClose: () => void;
   onToggleTheme: () => void;
   onSelectLanguage: (lang: Language) => void;
   onOpenHelp: () => void;
+  onSignIn?: () => void;
   onConnectOtherNumber: () => Promise<void>;
   onDisconnectAndDelete: () => Promise<void>;
   onLogout: () => Promise<void>;
@@ -37,11 +39,13 @@ export function MenuDrawer({
   lang,
   t,
   userEmail,
+  isGuest = false,
   disconnecting,
   onClose,
   onToggleTheme,
   onSelectLanguage,
   onOpenHelp,
+  onSignIn,
   onConnectOtherNumber,
   onDisconnectAndDelete,
   onLogout,
@@ -295,11 +299,23 @@ export function MenuDrawer({
           </button>
         </div>
 
-        {/* Drawer footer: Account & Logout */}
-        <div className="p-5 border-t border-slate-200 dark:border-slate-800 space-y-3 shrink-0">
+        {/* Drawer footer: Account & Logout / Guest Sign In */}
+        <div className="p-5 border-t border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-            {userEmail}
+            {isGuest ? t.guestAccountLabel : userEmail}
           </div>
+          {isGuest && onSignIn && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onSignIn();
+              }}
+              className="w-full min-h-[42px] px-4 py-2 text-sm font-medium text-white bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <span>{t.guestSignInBtn}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={async () => {
@@ -309,7 +325,7 @@ export function MenuDrawer({
             className="w-full min-h-[42px] px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
-            <span>{t.logout}</span>
+            <span>{isGuest ? t.guestExitBtn : t.logout}</span>
           </button>
         </div>
       </aside>

@@ -30,10 +30,20 @@ interface AuthScreenProps {
   lang: Language;
   onToggleLanguage: () => void;
   t: Translations;
+  initialMode?: 'google' | 'email';
+  onContinueAsGuest: () => void;
 }
 
-export function AuthScreen({ theme, onToggleTheme, lang, onToggleLanguage, t }: AuthScreenProps) {
-  const [mode, setMode] = useState<'google' | 'email'>('google');
+export function AuthScreen({
+  theme,
+  onToggleTheme,
+  lang,
+  onToggleLanguage,
+  t,
+  initialMode = 'google',
+  onContinueAsGuest,
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<'google' | 'email'>(initialMode);
   const [isRegister, setIsRegister] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -388,6 +398,27 @@ export function AuthScreen({ theme, onToggleTheme, lang, onToggleLanguage, t }: 
                 {info}
               </div>
             )}
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="relative flex items-center justify-center">
+              <div className="w-full border-t border-slate-200 dark:border-slate-800" />
+              <span className="px-3 text-xs text-slate-400 dark:text-slate-500 bg-[#f6f7f9] dark:bg-[#0b1120] shrink-0">
+                or
+              </span>
+              <div className="w-full border-t border-slate-200 dark:border-slate-800" />
+            </div>
+            <button
+              type="button"
+              onClick={onContinueAsGuest}
+              className="w-full min-h-[44px] px-4 py-2.5 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 text-sm font-medium rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <span>{t.guestStartBtn}</span>
+              <ArrowRight className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+            </button>
+            <p className="text-center text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              {t.guestStartHint}
+            </p>
           </div>
         </div>
 
