@@ -89,6 +89,7 @@ service cloud.firestore {
     function isValidAutoReply(data, userId) {
       let action = ('actionType' in data) ? data.actionType : 'reply';
       let target = ('targetType' in data) ? data.targetType : 'all';
+      let usesAi = ('useAi' in data) && data.useAi == true;
       return data.keys().hasAll(['ownerId', 'keyword', 'matchType', 'replyMessage', 'enabled', 'triggerCount', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerId',
@@ -102,6 +103,8 @@ service cloud.firestore {
           'targetMemberLabel',
           'actionType',
           'reactionEmoji',
+          'useAi',
+          'aiPrompt',
           'enabled',
           'triggerCount',
           'createdAt',
@@ -111,11 +114,14 @@ service cloud.firestore {
         && data.matchType in ['exact', 'contains', 'any']
         && action in ['reply', 'react']
         && target in ['all', 'contact', 'group', 'group_member']
+        && (!('useAi' in data) || data.useAi is bool)
+        && (!('aiPrompt' in data) || (data.aiPrompt is string && data.aiPrompt.size() <= 1500))
         && (
           (action == 'reply'
             && data.keyword is string && data.keyword.size() <= 120
             && (data.matchType == 'any' || data.keyword.size() >= 1)
-            && data.replyMessage is string && data.replyMessage.size() >= 1 && data.replyMessage.size() <= 1500)
+            && data.replyMessage is string && data.replyMessage.size() <= 1500
+            && (usesAi || data.replyMessage.size() >= 1))
           || (action == 'react'
             && data.keyword is string && data.keyword.size() <= 120
             && data.replyMessage is string && data.replyMessage.size() <= 1500
@@ -194,7 +200,7 @@ service cloud.firestore {
     }
 
     function isValidAutoReplySettings(data, userId) {
-      return data.keys().hasAll(['ownerId', 'audienceMode', 'allowGroups', 'allowedList', 'excludedList', 'adminOnlyAutoReact', 'reactionEmoji', 'aiEnabled', 'aiApiKey', 'aiKnowledgeBase', 'aiTone', 'cooldownSeconds', 'updatedAt'])
+      return data.keys().hasAll(['ownerId', 'audienceMode', 'allowGroups', 'allowedList', 'excludedList', 'adminOnlyAutoReact', 'reactionEmoji', 'aiApiKey', 'aiKnowledgeBase', 'aiTone', 'cooldownSeconds', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'audienceMode', 'allowGroups', 'allowedList', 'excludedList', 'adminOnlyAutoReact', 'reactionEmoji', 'aiEnabled', 'aiApiKey', 'aiKnowledgeBase', 'aiTone', 'cooldownSeconds', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.audienceMode in ['everyone', 'selected', 'exclude']
@@ -203,7 +209,7 @@ service cloud.firestore {
         && data.excludedList is list && data.excludedList.size() <= 50
         && data.adminOnlyAutoReact is bool
         && data.reactionEmoji is string && data.reactionEmoji.size() >= 1 && data.reactionEmoji.size() <= 16
-        && data.aiEnabled is bool
+        && (!('aiEnabled' in data) || data.aiEnabled is bool)
         && data.aiApiKey is string && data.aiApiKey.size() <= 200
         && data.aiKnowledgeBase is string && data.aiKnowledgeBase.size() <= 4000
         && data.aiTone in ['hinglish', 'hindi', 'english', 'professional']
@@ -275,6 +281,8 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['useAi', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['useAi', 'aiPrompt', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly([
               'keyword',
               'matchType',
@@ -286,6 +294,8 @@ service cloud.firestore {
               'targetMemberLabel',
               'actionType',
               'reactionEmoji',
+              'useAi',
+              'aiPrompt',
               'enabled',
               'updatedAt'
             ])

@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Check, Copy, HelpCircle, Loader2, X } from 'lucide-react';
 import { api } from '../lib/api';
-import type { Translations } from '../i18n/translations';
+import type { Language, Translations } from '../i18n/translations';
+import { formatFriendlyError } from '../shared/errorMessages';
 import {
   formatPairingCode,
   normalizePhoneDigits,
@@ -10,6 +11,7 @@ import {
 
 interface PairingCardProps {
   session: SessionSnapshot;
+  lang?: Language;
   t: Translations;
   isModal?: boolean;
   title?: string;
@@ -21,6 +23,7 @@ interface PairingCardProps {
 
 export function PairingCard({
   session,
+  lang = 'en',
   t,
   isModal = false,
   title,
@@ -61,7 +64,7 @@ export function PairingCard({
         result.status === 'connected' ? t.alreadyConnectedMsg : t.enterWithin60s,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.unablePairingError);
+      setError(formatFriendlyError(err, lang, t.unablePairingError));
     } finally {
       setPairing(false);
     }
@@ -192,7 +195,7 @@ export function PairingCard({
 
       {session.lastError && !error && (
         <div className="text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-xl px-3.5 py-2.5 leading-relaxed">
-          {session.lastError}
+          {formatFriendlyError(session.lastError, lang)}
         </div>
       )}
 

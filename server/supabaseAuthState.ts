@@ -80,15 +80,23 @@ export async function useSupabaseAuthState(uid: string): Promise<SupabaseAuthSta
     throw new Error(formatSupabaseError('Failed to load WhatsApp session from Supabase', error.message));
   }
 
-  let creds: AuthenticationCreds = data?.creds
-    ? deserializeJsonb<AuthenticationCreds>(data.creds)
-    : initAuthCreds();
-
-  // Keep serialized key store in memory keyed by `${category}:${id}` so writes are atomic per user
-  const rawKeys: Record<string, unknown> =
-    data?.keys && typeof data.keys === 'object' && !Array.isArray(data.keys)
-      ? { ...data.keys }
-      : {};
+  let creds: AuthenticationCreds;
+  let rawKeys: Record<string, unknown> = {};
+  try {
+    creds = data?.creds
+      ? deserializeJsonb<AuthenticationCreds>(data.creds)
+      : initAuthCreds();
+    // Keep serialized key store in memory keyed by `${category}:${id}` so writes are atomic per user
+    rawKeys =
+      data?.keys && typeof data.keys === 'object' && !Array.isArray(data.keys)
+        ? { ...data.keys }
+        : {};
+  } catch {
+    console.warn(`[SupabaseAuth:${uid}] Corrupted session JSON detected; resetting row.`);
+    await deleteSupabaseSession(uid).catch(() => {});
+    creds = initAuthCreds();
+    rawKeys = {};
+  }
 
   let currentStatus: ConnectionStatus = data?.status || 'connecting';
   let currentPhoneNumber = data?.phone_number || '';

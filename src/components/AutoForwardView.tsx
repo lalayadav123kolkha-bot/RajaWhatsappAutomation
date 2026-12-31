@@ -16,7 +16,8 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { FeatureInfoButton } from './FeatureInfoButton';
-import type { Translations } from '../i18n/translations';
+import type { Language, Translations } from '../i18n/translations';
+import { formatFriendlyError } from '../shared/errorMessages';
 import {
   GREETINGS_PRESET_KEYWORDS,
   normalizeJid,
@@ -32,6 +33,7 @@ import {
 
 interface AutoForwardViewProps {
   rules: AutoForwardRuleRecord[];
+  lang?: Language;
   t: Translations;
   onCreate: (input: {
     sourceJid: string;
@@ -69,7 +71,14 @@ function compactJidLabel(jid: string): string {
   return digits ? `+${digits}` : jid;
 }
 
-export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: AutoForwardViewProps) {
+export function AutoForwardView({
+  rules,
+  lang = 'en',
+  t,
+  onCreate,
+  onToggle,
+  onDelete,
+}: AutoForwardViewProps) {
   const maxTargets = VALIDATION_LIMITS.MAX_FORWARD_TARGETS;
 
   // Step 1 — Source state
@@ -107,11 +116,11 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
       setRecentChats(Array.isArray(res.chats) ? res.chats : []);
       setChatsError('');
     } catch (err) {
-      setChatsError(err instanceof Error ? err.message : 'Could not load recent chats.');
+      setChatsError(formatFriendlyError(err, lang));
     } finally {
       if (showSpinner) setLoadingChats(false);
     }
-  }, []);
+  }, [lang]);
 
   // Load chats when modal opens & allow gentle refresh on open
   useEffect(() => {
@@ -340,7 +349,7 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
       setFilterKeywords('');
       setNotice(t.fwdSaved);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save auto-forward rule.');
+      setError(formatFriendlyError(err, lang));
     } finally {
       setSubmitting(false);
     }
@@ -352,7 +361,7 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
     try {
       await onToggle(rule.id, !rule.enabled);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update rule.');
+      setError(formatFriendlyError(err, lang));
     } finally {
       setBusyId('');
     }
@@ -364,7 +373,7 @@ export function AutoForwardView({ rules, t, onCreate, onToggle, onDelete }: Auto
     try {
       await onDelete(id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete rule.');
+      setError(formatFriendlyError(err, lang));
     } finally {
       setBusyId('');
     }

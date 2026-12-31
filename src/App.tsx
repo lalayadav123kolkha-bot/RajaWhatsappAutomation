@@ -29,6 +29,7 @@ import {
   OperationType,
 } from './firebase';
 import { api } from './lib/api';
+import { formatFriendlyError } from './shared/errorMessages';
 import { useTheme } from './hooks/useTheme';
 import { useLanguage } from './hooks/useLanguage';
 import { AuthScreen } from './components/AuthScreen';
@@ -38,6 +39,9 @@ import { PairingCard } from './components/PairingCard';
 import { SchedulerView } from './components/SchedulerView';
 import { AutoReplyView, type CreateAutoReplyInput } from './components/AutoReplyView';
 import { AutoForwardView } from './components/AutoForwardView';
+import { AdSlot } from './components/AdSlot';
+import { ConversionSection } from './components/ConversionSection';
+import { SiteFooter } from './components/SiteFooter';
 import {
   clearGuestWorkspace,
   hasGuestItems,
@@ -93,6 +97,7 @@ export default function App() {
   );
   const [autoForwards, setAutoForwards] = useState<AutoForwardRuleRecord[]>([]);
   const [dataError, setDataError] = useState('');
+  const [lastAiError, setLastAiError] = useState('');
   const [verificationSent, setVerificationSent] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -104,6 +109,8 @@ export default function App() {
   const isPollingRef = useRef(false);
   const migratingGuestRef = useRef(false);
   const guestAutoOpenedRef = useRef(false);
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const uid = user?.uid ?? '';
   const emailVerified = Boolean(user?.emailVerified);
   const isGuest = !user && isGuestMode;
@@ -255,6 +262,8 @@ export default function App() {
                   targetMemberLabel: (rule.targetMemberLabel || '').slice(0, VALIDATION_LIMITS.LABEL_MAX),
                   actionType: rule.actionType || 'reply',
                   reactionEmoji: (rule.reactionEmoji || '👍').slice(0, VALIDATION_LIMITS.EMOJI_MAX),
+                  useAi: Boolean(rule.useAi),
+                  aiPrompt: (rule.aiPrompt || '').slice(0, VALIDATION_LIMITS.AI_PROMPT_MAX),
                   enabled: Boolean(rule.enabled),
                   triggerCount: 0,
                   createdAt: serverTimestamp(),
@@ -313,7 +322,7 @@ export default function App() {
           }
         }
       } catch (err) {
-        setDataError(formatReadableFirestoreError(err));
+        setDataError(formatReadableFirestoreError(err, langRef.current));
       }
     })();
   }, [authReady, user, emailVerified, t.guestImportedNotice]);
@@ -356,7 +365,7 @@ export default function App() {
         setScheduledMessages(items);
       },
       (err) => {
-        setDataError(formatReadableFirestoreError(err));
+        setDataError(formatReadableFirestoreError(err, langRef.current));
         handleFirestoreError(err, OperationType.LIST, schedPath);
       },
     );
@@ -394,6 +403,8 @@ export default function App() {
             targetMemberLabel: typeof raw.targetMemberLabel === 'string' ? raw.targetMemberLabel : '',
             actionType,
             reactionEmoji: typeof raw.reactionEmoji === 'string' ? raw.reactionEmoji : '👍',
+            useAi: Boolean(raw.useAi),
+            aiPrompt: typeof raw.aiPrompt === 'string' ? raw.aiPrompt : '',
             enabled: Boolean(raw.enabled),
             triggerCount: typeof raw.triggerCount === 'number' ? raw.triggerCount : 0,
           };
@@ -401,7 +412,7 @@ export default function App() {
         setAutoReplies(items);
       },
       (err) => {
-        setDataError(formatReadableFirestoreError(err));
+        setDataError(formatReadableFirestoreError(err, langRef.current));
         handleFirestoreError(err, OperationType.LIST, replyPath);
       },
     );
@@ -454,7 +465,7 @@ export default function App() {
         setAutoForwards(items);
       },
       (err) => {
-        setDataError(formatReadableFirestoreError(err));
+        setDataError(formatReadableFirestoreError(err, langRef.current));
         handleFirestoreError(err, OperationType.LIST, fwdPath);
       },
     );
@@ -507,7 +518,7 @@ export default function App() {
             typeof raw.adminOnlyAutoReact === 'boolean' ? raw.adminOnlyAutoReact : true,
           reactionEmoji:
             String(raw.reactionEmoji || '👍').trim().slice(0, VALIDATION_LIMITS.EMOJI_MAX) || '👍',
-          aiEnabled: Boolean(raw.aiEnabled),
+          aiEnabled: false,
           aiApiKey: String(raw.aiApiKey || '').trim().slice(0, VALIDATION_LIMITS.API_KEY_MAX),
           aiKnowledgeBase: String(raw.aiKnowledgeBase || '')
             .trim()
@@ -517,7 +528,7 @@ export default function App() {
         });
       },
       (err) => {
-        setDataError(formatReadableFirestoreError(err));
+        setDataError(formatReadableFirestoreError(err, langRef.current));
         handleFirestoreError(err, OperationType.GET, settingsPath);
       },
     );
@@ -581,6 +592,7 @@ export default function App() {
     try {
       const payload = await api.getStatus();
       setSession(payload.session);
+      setLastAiError(typeof payload.lastAiError === 'string' ? payload.lastAiError : '');
 
       if (isGuest) {
         const ackOutcomeIds: string[] = [];
@@ -754,7 +766,7 @@ export default function App() {
       await persistSessionState(next);
       await refreshSession();
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Failed to disconnect session.');
+      setDataError(formatFriendlyError(err, lang));
     } finally {
       setDisconnecting(false);
     }
@@ -864,6 +876,8 @@ export default function App() {
         targetMemberLabel: input.targetMemberLabel.slice(0, VALIDATION_LIMITS.LABEL_MAX),
         actionType: input.actionType,
         reactionEmoji: (input.reactionEmoji.trim() || '👍').slice(0, VALIDATION_LIMITS.EMOJI_MAX),
+        useAi: Boolean(input.useAi),
+        aiPrompt: (input.aiPrompt || '').trim().slice(0, VALIDATION_LIMITS.AI_PROMPT_MAX),
         enabled: true,
         triggerCount: 0,
       };
@@ -887,6 +901,8 @@ export default function App() {
         targetMemberLabel: input.targetMemberLabel.slice(0, VALIDATION_LIMITS.LABEL_MAX),
         actionType: input.actionType,
         reactionEmoji: (input.reactionEmoji.trim() || '👍').slice(0, VALIDATION_LIMITS.EMOJI_MAX),
+        useAi: Boolean(input.useAi),
+        aiPrompt: (input.aiPrompt || '').trim().slice(0, VALIDATION_LIMITS.AI_PROMPT_MAX),
         enabled: true,
         triggerCount: 0,
         createdAt: serverTimestamp(),
@@ -915,6 +931,38 @@ export default function App() {
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  }
+
+  async function handleUpdateAutoReplyAi(id: string, useAi: boolean, aiPrompt: string) {
+    const cleanPrompt = aiPrompt.trim().slice(0, VALIDATION_LIMITS.AI_PROMPT_MAX);
+    if (isGuest) {
+      const nextList = autoReplies.map((item) =>
+        item.id === id ? { ...item, useAi: Boolean(useAi), aiPrompt: cleanPrompt } : item,
+      );
+      setAutoReplies(nextList);
+      persistGuestSnapshot({ autoReplies: nextList });
+      return;
+    }
+    if (!uid) return;
+    const path = `users/${uid}/autoReplies/${id}`;
+    try {
+      await updateDoc(doc(db, 'users', uid, 'autoReplies', id), {
+        useAi: Boolean(useAi),
+        aiPrompt: cleanPrompt,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  }
+
+  async function handleDismissAiError() {
+    setLastAiError('');
+    try {
+      await api.acknowledgeSync({ clearAiError: true });
+    } catch {
+      // Ignore transient network errors when clearing banner
     }
   }
 
@@ -971,7 +1019,7 @@ export default function App() {
         excludedList: sanitizeTargets(next.excludedList),
         adminOnlyAutoReact: Boolean(next.adminOnlyAutoReact),
         reactionEmoji: next.reactionEmoji.trim().slice(0, VALIDATION_LIMITS.EMOJI_MAX) || '👍',
-        aiEnabled: Boolean(next.aiEnabled),
+        aiEnabled: false,
         aiApiKey: next.aiApiKey.trim().slice(0, VALIDATION_LIMITS.API_KEY_MAX),
         aiKnowledgeBase: next.aiKnowledgeBase.trim().slice(0, VALIDATION_LIMITS.KNOWLEDGE_BASE_MAX),
         aiTone: next.aiTone,
@@ -979,7 +1027,7 @@ export default function App() {
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      setDataError(formatReadableFirestoreError(err));
+      setDataError(formatReadableFirestoreError(err, lang));
       handleFirestoreError(err, OperationType.WRITE, path);
     }
   }
@@ -1086,7 +1134,7 @@ export default function App() {
       await sendEmailVerification(user);
       setVerificationSent(true);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'Unable to send verification email.');
+      setDataError(formatFriendlyError(err, lang));
     }
   }
 
@@ -1195,6 +1243,11 @@ export default function App() {
         </div>
       </header>
 
+      {/* Top Responsive Ad Slot (below header, clear of pairing code & controls) */}
+      <div className="w-full max-w-4xl mx-auto px-4 pt-5 sm:px-6">
+        <AdSlot placement="top" lang={lang} />
+      </div>
+
       {/* Main Mobile-First Workspace */}
       <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-6 sm:px-6 sm:py-8 flex flex-col gap-6">
         {guestNotice && (
@@ -1251,6 +1304,7 @@ export default function App() {
           <div className="flex-1 flex flex-col items-center justify-center py-6 sm:py-10">
             <PairingCard
               session={session}
+              lang={lang}
               t={t}
               onOpenHelp={() => setHelpOpen(true)}
               onSessionRefresh={refreshSession}
@@ -1379,6 +1433,7 @@ export default function App() {
                 messages={scheduledMessages}
                 isConnected={isConnected}
                 ownPhoneNumber={session.phoneNumber}
+                lang={lang}
                 t={t}
                 onCreate={handleCreateScheduled}
                 onCancel={handleCancelScheduled}
@@ -1390,17 +1445,22 @@ export default function App() {
               <AutoReplyView
                 rules={autoReplies}
                 settings={autoReplySettings}
+                lang={lang}
+                lastAiError={lastAiError}
                 t={t}
                 onSaveSettings={handleSaveAutoReplySettings}
                 onCreate={handleCreateAutoReply}
                 onToggle={handleToggleAutoReply}
+                onUpdateAiConfig={handleUpdateAutoReplyAi}
                 onDelete={handleDeleteAutoReply}
+                onDismissAiError={handleDismissAiError}
               />
             )}
 
             {activeTab === 'forwarding' && (
               <AutoForwardView
                 rules={autoForwards}
+                lang={lang}
                 t={t}
                 onCreate={handleCreateAutoForward}
                 onToggle={handleToggleAutoForward}
@@ -1409,7 +1469,18 @@ export default function App() {
             )}
           </>
         )}
+
+        {/* User Conversion Section: 3-Step Guide, Share on WhatsApp, FAQ Accordion */}
+        <ConversionSection lang={lang} className="pt-6 border-t border-slate-200 dark:border-slate-800" />
       </main>
+
+      {/* Bottom Responsive Ad Slot (above footer) */}
+      <div className="w-full max-w-4xl mx-auto px-4 pb-6 sm:px-6">
+        <AdSlot placement="bottom" lang={lang} />
+      </div>
+
+      {/* Legal Policy Footer & Modals */}
+      <SiteFooter lang={lang} />
 
       {/* Slide-out Hamburger Menu Drawer */}
       <MenuDrawer
@@ -1456,6 +1527,7 @@ export default function App() {
           <div className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
             <PairingCard
               session={session}
+              lang={lang}
               t={t}
               isModal={true}
               title={t.connectHeading}

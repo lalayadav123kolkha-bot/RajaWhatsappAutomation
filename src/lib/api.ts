@@ -32,6 +32,7 @@ export interface StatusApiResponse {
   replyDeltas: Array<{ id: string; count: number }>;
   forwardDeltas: Array<{ id: string; count: number }>;
   recentEvents: ActivityEvent[];
+  lastAiError?: string;
 }
 
 async function resolveAuthHeader(): Promise<string | null> {
@@ -111,6 +112,7 @@ export const api = {
     outcomeIds?: string[];
     replyIds?: string[];
     forwardIds?: string[];
+    clearAiError?: boolean;
   }) =>
     authFetch<{ ok: boolean }>('/api/automation/ack', {
       method: 'POST',

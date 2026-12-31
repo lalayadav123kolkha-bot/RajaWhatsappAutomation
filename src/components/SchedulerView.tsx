@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { FeatureInfoButton } from './FeatureInfoButton';
-import type { Translations } from '../i18n/translations';
+import type { Language, Translations } from '../i18n/translations';
+import { formatFriendlyError } from '../shared/errorMessages';
 import {
   isGroupJid,
   isRecurringRepeatMode,
@@ -29,6 +30,7 @@ interface SchedulerViewProps {
   messages: ScheduledMessageRecord[];
   isConnected: boolean;
   ownPhoneNumber: string;
+  lang?: Language;
   t: Translations;
   onCreate: (input: {
     recipientPhone: string;
@@ -105,6 +107,7 @@ function getRecipientValidationError(raw: string, t: Translations): string {
 export function SchedulerView({
   messages,
   ownPhoneNumber,
+  lang = 'en',
   t,
   onCreate,
   onCancel,
@@ -322,7 +325,7 @@ export function SchedulerView({
                   : t.schedSaved;
       setNotice(savedNotice);
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Unable to save scheduled message.');
+      setModalError(formatFriendlyError(err, lang));
     } finally {
       setSubmitting(false);
     }
@@ -334,7 +337,7 @@ export function SchedulerView({
     try {
       await onCancel(id);
     } catch (err) {
-      setPhoneError(err instanceof Error ? err.message : 'Unable to cancel message.');
+      setPhoneError(formatFriendlyError(err, lang));
     } finally {
       setBusyId('');
     }
@@ -346,7 +349,7 @@ export function SchedulerView({
     try {
       await onDelete(id);
     } catch (err) {
-      setPhoneError(err instanceof Error ? err.message : 'Unable to delete message.');
+      setPhoneError(formatFriendlyError(err, lang));
     } finally {
       setBusyId('');
     }

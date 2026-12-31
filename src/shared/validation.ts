@@ -28,6 +28,7 @@ export const VALIDATION_LIMITS = {
   COOLDOWN_MIN: 0,
   COOLDOWN_MAX: 300,
   MAX_FORWARD_TARGETS: 5,
+  AI_PROMPT_MAX: 1500,
 } as const;
 
 export const VALIDATION_PATTERNS = {
@@ -149,6 +150,8 @@ export interface AutoReplyRuleRecord {
   targetMemberLabel?: string;
   actionType?: RuleActionType;
   reactionEmoji?: string;
+  useAi?: boolean;
+  aiPrompt?: string;
 }
 
 export interface AutoForwardRuleRecord {
@@ -224,7 +227,7 @@ export interface AutoReplySettingsRecord {
   excludedList: TargetEntry[];
   adminOnlyAutoReact: boolean;
   reactionEmoji: string;
-  aiEnabled: boolean;
+  aiEnabled?: boolean;
   aiApiKey: string;
   aiKnowledgeBase: string;
   aiTone: AiReplyTone;

@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { formatFriendlyError, type ErrorLanguage } from './shared/errorMessages';
 
 const app = initializeApp(firebaseConfig);
 
@@ -63,28 +64,8 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export function formatReadableFirestoreError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error);
-  if (raw.includes('Quota exceeded')) {
-    return 'Daily Firestore quota reached. Usage resets at midnight Pacific.';
-  }
-  if (raw.includes('permission-denied') || raw.includes('Missing or insufficient permissions')) {
-    return 'Permission denied. Verify your email address and try signing in again.';
-  }
-  if (raw.includes('the client is offline')) {
-    return 'Unable to reach Firestore. Check your internet connection and retry.';
-  }
-  try {
-    const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
-    if (parsed.error) {
-      return parsed.error.includes('permission-denied')
-        ? 'Permission denied. Make sure your account email is verified.'
-        : parsed.error;
-    }
-  } catch {
-    // Plain error message
-  }
-  return raw;
+export function formatReadableFirestoreError(error: unknown, lang: ErrorLanguage = 'en'): string {
+  return formatFriendlyError(error, lang);
 }
 
 async function testConnection(): Promise<void> {

@@ -73,6 +73,8 @@ const autoReplySchema = z
     targetMemberLabel: z.string().max(VALIDATION_LIMITS.LABEL_MAX).optional(),
     actionType: z.enum(['reply', 'react']).optional(),
     reactionEmoji: z.string().max(VALIDATION_LIMITS.EMOJI_MAX).optional(),
+    useAi: z.boolean().optional(),
+    aiPrompt: z.string().max(VALIDATION_LIMITS.AI_PROMPT_MAX).optional(),
   })
   .refine(
     (data) => {
@@ -80,9 +82,10 @@ const autoReplySchema = z
         return Boolean((data.reactionEmoji || '').trim());
       }
       const needsKeyword = data.matchType !== 'any';
-      return data.replyMessage.trim().length > 0 && (!needsKeyword || data.keyword.trim().length > 0);
+      const hasBody = Boolean(data.useAi) || data.replyMessage.trim().length > 0;
+      return hasBody && (!needsKeyword || data.keyword.trim().length > 0);
     },
-    { message: 'Reply rules require a message (and keyword unless set to All Messages); react rules require an emoji.' },
+    { message: 'Reply rules require a message (or AI enabled) and keyword unless set to All Messages; react rules require an emoji.' },
   );
 
 const autoForwardSchema = z.object({
@@ -144,7 +147,7 @@ const autoReplySettingsSchema = z.object({
   excludedList: z.array(targetEntrySchema).max(VALIDATION_LIMITS.TARGET_LIST_MAX),
   adminOnlyAutoReact: z.boolean(),
   reactionEmoji: z.string().min(1).max(VALIDATION_LIMITS.EMOJI_MAX),
-  aiEnabled: z.boolean(),
+  aiEnabled: z.boolean().optional(),
   aiApiKey: z.string().max(VALIDATION_LIMITS.API_KEY_MAX),
   aiKnowledgeBase: z.string().max(VALIDATION_LIMITS.KNOWLEDGE_BASE_MAX),
   aiTone: z.enum(['hinglish', 'hindi', 'english', 'professional']),
@@ -165,6 +168,7 @@ const ackSchema = z.object({
   outcomeIds: z.array(z.string().max(VALIDATION_LIMITS.ID_MAX)).max(100).optional(),
   replyIds: z.array(z.string().max(VALIDATION_LIMITS.ID_MAX)).max(100).optional(),
   forwardIds: z.array(z.string().max(VALIDATION_LIMITS.ID_MAX)).max(100).optional(),
+  clearAiError: z.boolean().optional(),
 });
 
 const testMessageSchema = z.object({
@@ -261,7 +265,7 @@ async function bootstrap(): Promise<void> {
 
     const parsed = pairSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Enter a valid WhatsApp number with country code (e.g. +15551234567).' });
+      res.status(400).json({ error: 'Please enter a valid phone number with country code (e.g., 919876543210).' });
       return;
     }
 
@@ -402,6 +406,19 @@ async function bootstrap(): Promise<void> {
     const file = resolvePublicFile('googlec79f8e7dea3b0bab.html');
     if (fs.existsSync(file)) {
       res.type('text/html; charset=utf-8').setHeader('Cache-Control', 'no-cache').sendFile(file);
+      return;
+    }
+    res.status(404).end();
+  });
+
+  app.get('/sw.js', (_req: Request, res: Response) => {
+    const file = resolvePublicFile('sw.js');
+    if (fs.existsSync(file)) {
+      res
+        .type('application/javascript; charset=utf-8')
+        .setHeader('Cache-Control', 'no-cache')
+        .setHeader('Service-Worker-Allowed', '/')
+        .sendFile(file);
       return;
     }
     res.status(404).end();

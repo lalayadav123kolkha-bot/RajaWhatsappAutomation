@@ -411,6 +411,21 @@ export interface Translations {
   guestExitBtn: string;
   guestAccountLabel: string;
   guestImportedNotice: string;
+
+  // Per-Rule AI Auto-Reply
+  addAiInRuleLabel: string;
+  addAiInRuleHint: string;
+  aiPromptLabel: string;
+  aiPromptPlaceholder: string;
+  aiRuleBadge: string;
+  aiSettingsBtn: string;
+  aiKeyReadyBadge: string;
+  aiKeyMissingHint: string;
+  aiFallbackReplyLabel: string;
+  aiFallbackReplyPlaceholder: string;
+  editAiPromptBtn: string;
+  saveAiPromptBtn: string;
+  aiErrorBannerTitle: string;
 }
 
 export const TRANSLATIONS: Record<Language, Translations> = {
@@ -452,7 +467,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     finalizingLink: 'Finalizing WhatsApp link—please keep this screen open.',
     enterWithin60s: 'Enter this code inside WhatsApp → Linked Devices within 60 seconds.',
     alreadyConnectedMsg: 'Your WhatsApp number is connected.',
-    invalidPhoneError: 'Enter a valid WhatsApp phone number with country code (7–15 digits).',
+    invalidPhoneError: 'Please enter a valid phone number with country code (e.g., 919876543210).',
     copyFailedError: 'Copy failed. Please copy the code manually.',
     unablePairingError: 'Unable to generate pairing code right now.',
 
@@ -613,13 +628,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     cooldownLabel: 'Per-chat cooldown',
     cooldownHint: 'Minimum wait before replying again to the same chat.',
     secondsSuffix: 'sec',
-    aiHeading: 'AI Smart Auto-Reply',
-    aiSub: 'Fallback responder using your own Gemini API key and info (zero platform cost).',
+    aiHeading: 'AI Settings (Gemini Key & Defaults)',
+    aiSub: 'Configure your personal Gemini API key and tone. AI runs only on rules where "Add AI in this rule" is turned ON.',
     aiEnableLabel: 'Enable AI Auto-Reply',
     aiApiKeyLabel: 'Your Gemini API Key',
     aiApiKeyPlaceholder: 'Paste your Gemini API key',
     aiGetFreeKey: 'Get Free Key',
-    aiKeyPrivateNote: 'Stored privately inside your account only. Used with gemini-2.5-flash when no keyword rule matches.',
+    aiKeyPrivateNote: 'Stored privately inside your account only. Used with gemini-2.5-flash exclusively for rules that turn on "Add AI in this rule".',
     aiKnowledgeLabel: 'My Information / Business Knowledge Base',
     aiKnowledgePlaceholder: 'e.g. Shop timings 10 AM – 8 PM (Mon–Sat). Address: Main Market, Jaipur. Call for urgent orders.',
     aiToneLabel: 'Reply Tone / Language',
@@ -631,7 +646,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     settingsSavedNotice: 'Auto-reply settings saved.',
     targetListLimitError: 'You can add up to 50 contacts or groups per list.',
     invalidTargetJidError: 'Enter a valid phone number or Group JID (@s.whatsapp.net or @g.us).',
-    aiNeedsFieldsWarning: 'Add both your Gemini API key and Knowledge Base text for AI replies to respond.',
+    aiNeedsFieldsWarning: 'Add your Gemini API key here before enabling AI on individual rules.',
 
     setTimeAndMessageBtn: 'Set Time & Message',
     scheduleModalTitle: 'Schedule Message',
@@ -640,8 +655,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     keywordMultiHint: 'Tip: Separate multiple words with commas (e.g., hi, hello, hii)',
     matchesAnyPreview: 'Matches any of:',
     errKeywordEmpty: 'Enter at least one keyword (comma-separated for multiple words).',
-    addAiBtn: 'Add AI for Auto-Reply',
-    aiActiveBadge: 'Active',
+    addAiBtn: 'AI API Key & Settings',
+    aiActiveBadge: 'Key Saved',
     closeBtn: 'Close',
     saveAiBtn: 'Save AI Settings',
 
@@ -732,7 +747,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     replyInfoSummary: 'Automatically replies or reacts with an emoji when someone messages you.',
     replyInfoPoint1: 'Apply each rule to All Chats, a Specific Contact, a Specific Group, or a specific Member inside a Group.',
     replyInfoPoint2: 'Send a custom reply on matching keywords (like hi, hello, price) or auto-react with an emoji on every message—even in admin-only groups.',
-    replyInfoPoint3: 'Use "Add AI for Auto-Reply" to let your own Gemini key answer questions automatically when no keyword rule matches.',
+    replyInfoPoint3: 'Turn on "Add AI in this rule" inside any reply rule to let Gemini answer that specific contact, group, or keyword using your custom instructions.',
     fwdInfoTitle: 'What does Auto-Forward do?',
     fwdInfoSummary: 'Automatically copies incoming messages from one chat and forwards them to other chats.',
     fwdInfoPoint1: 'Step 1: Choose the Source contact or group whose messages you want to forward.',
@@ -808,6 +823,20 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     guestExitBtn: 'Exit Guest Mode',
     guestAccountLabel: 'Guest session (local only)',
     guestImportedNotice: 'Guest Mode items imported to your account.',
+
+    addAiInRuleLabel: 'Add AI in this rule',
+    addAiInRuleHint: 'Let Gemini AI generate the reply when this specific rule matches (uses your Gemini API key from AI Settings).',
+    aiPromptLabel: 'Custom AI instructions / system prompt (optional)',
+    aiPromptPlaceholder: 'e.g. Reply politely as a store assistant. Mention delivery takes 2–3 days and keep answers under 2 sentences.',
+    aiRuleBadge: 'AI Rule',
+    aiSettingsBtn: 'AI API Key & Settings',
+    aiKeyReadyBadge: 'Key Saved',
+    aiKeyMissingHint: 'No Gemini API key saved yet. Open "AI API Key & Settings" to add your key.',
+    aiFallbackReplyLabel: 'Fallback reply message (optional when AI is ON)',
+    aiFallbackReplyPlaceholder: 'Optional fallback sent if AI is unavailable or key is missing.',
+    editAiPromptBtn: 'AI prompt',
+    saveAiPromptBtn: 'Save prompt',
+    aiErrorBannerTitle: 'AI Auto-Reply Notice',
   },
   hi: {
     langToggleShort: 'EN',
@@ -847,7 +876,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     finalizingLink: 'WhatsApp लिंक पूरा हो रहा है—कृपया यह स्क्रीन खुली रखें।',
     enterWithin60s: '60 सेकंड के अंदर WhatsApp → Linked Devices में यह कोड डालें।',
     alreadyConnectedMsg: 'आपका WhatsApp नंबर कनेक्ट हो चुका है।',
-    invalidPhoneError: 'कंट्री कोड सहित सही WhatsApp नंबर डालें (7–15 अंक)।',
+    invalidPhoneError: 'कृपया कंट्री कोड सहित एक सही फ़ोन नंबर दर्ज करें (उदाहरण: 919876543210)।',
     copyFailedError: 'कॉपी नहीं हो सका। कृपया कोड मैन्युअल रूप से कॉपी करें।',
     unablePairingError: 'अभी पेयरिंग कोड जनरेट नहीं हो पाया।',
 
@@ -1008,13 +1037,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     cooldownLabel: 'प्रति चैट कूलडाउन',
     cooldownHint: 'एक ही चैट को दोबारा रिप्लाई करने से पहले का न्यूनतम अंतर।',
     secondsSuffix: 'सेकंड',
-    aiHeading: 'AI स्मार्ट ऑटो-रिप्लाई',
-    aiSub: 'आपकी खुद की Gemini API Key और जानकारी से स्मार्ट जवाब (शून्य प्लेटफ़ॉर्म लागत)।',
+    aiHeading: 'AI सेटिंग्स (Gemini Key और डिफ़ॉल्ट)',
+    aiSub: 'अपनी Gemini API Key और भाषा सेट करें। AI केवल उन्हीं नियमों में चलता है जहाँ "इस नियम में AI जोड़ें" चालू हो।',
     aiEnableLabel: 'AI ऑटो-रिप्लाई चालू करें',
     aiApiKeyLabel: 'आपकी Gemini API Key',
     aiApiKeyPlaceholder: 'अपनी Gemini API key पेस्ट करें',
     aiGetFreeKey: 'फ्री की प्राप्त करें',
-    aiKeyPrivateNote: 'यह केवल आपके प्राइवेट अकाउंट में सुरक्षित रहती है। कीवर्ड मैच न होने पर gemini-2.5-flash से जवाब बनता है।',
+    aiKeyPrivateNote: 'यह केवल आपके प्राइवेट अकाउंट में सुरक्षित रहती है। केवल उन्हीं नियमों में gemini-2.5-flash से जवाब बनता है जहाँ AI चालू किया गया है।',
     aiKnowledgeLabel: 'मेरी जानकारी / बिज़नेस नॉलेज बेस',
     aiKnowledgePlaceholder: 'जैसे: दुकान का समय सुबह 10 से रात 8 बजे (सोम–शनि)। पता: मेन मार्केट, जयपुर।',
     aiToneLabel: 'रिप्लाई टोन / भाषा',
@@ -1026,7 +1055,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     settingsSavedNotice: 'ऑटो-रिप्लाई सेटिंग्स सेव हो गईं।',
     targetListLimitError: 'हर लिस्ट में अधिकतम 50 कॉन्टैक्ट्स या ग्रुप्स जोड़े जा सकते हैं।',
     invalidTargetJidError: 'सही फ़ोन नंबर या Group JID (@s.whatsapp.net या @g.us) डालें।',
-    aiNeedsFieldsWarning: 'AI रिप्लाई चालू करने के लिए API Key और नॉलेज बेस दोनों भरें।',
+    aiNeedsFieldsWarning: 'नियमों में AI चालू करने से पहले यहाँ अपनी Gemini API Key जोड़ें।',
 
     setTimeAndMessageBtn: 'समय और मैसेज सेट करें',
     scheduleModalTitle: 'मैसेज शेड्यूल करें',
@@ -1035,8 +1064,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     keywordMultiHint: 'टिप: एक से ज़्यादा शब्दों को कॉमा से अलग करें (जैसे, hi, hello, hii)',
     matchesAnyPreview: 'इनमें से कोई भी मैच होने पर:',
     errKeywordEmpty: 'कम से कम एक कीवर्ड लिखें (ज़्यादा शब्दों के लिए कॉमा लगाएं)।',
-    addAiBtn: 'ऑटो-रिप्लाई के लिए AI जोड़ें',
-    aiActiveBadge: 'चालू',
+    addAiBtn: 'AI API Key व सेटिंग्स',
+    aiActiveBadge: 'Key सेव है',
     closeBtn: 'बंद करें',
     saveAiBtn: 'AI सेटिंग्स सेव करें',
 
@@ -1127,7 +1156,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     replyInfoSummary: 'जब कोई आपको मैसेज भेजता है तो यह अपने आप जवाब या इमोजी रिएक्शन भेजता है।',
     replyInfoPoint1: 'हर नियम को सभी चैट, किसी खास कॉन्टैक्ट, किसी खास ग्रुप, या ग्रुप के खास मेंबर पर लगा सकते हैं।',
     replyInfoPoint2: 'कीवर्ड (जैसे hi, hello, price) मैच होने पर ऑटो जवाब भेजें या एडमिन-ओनली ग्रुप में भी हर मैसेज पर इमोजी रिएक्ट करें।',
-    replyInfoPoint3: 'कीवर्ड मैच न होने पर स्मार्ट जवाब देने के लिए "Add AI for Auto-Reply" से अपनी Gemini Key जोड़ सकते हैं।',
+    replyInfoPoint3: 'किसी भी रिप्लाई नियम के अंदर "इस नियम में AI जोड़ें" चालू करें ताकि केवल उसी नियम के लिए Gemini कस्टम निर्देशों से जवाब दे।',
     fwdInfoTitle: 'ऑटो-फॉरवर्ड क्या काम करता है?',
     fwdInfoSummary: 'यह एक चैट पर आने वाले मैसेज को अपने आप दूसरे चुने हुए चैट्स में भेज देता है।',
     fwdInfoPoint1: 'चरण 1: वह Source कॉन्टैक्ट या ग्रुप चुनें जिसके मैसेज आगे भेजने हैं।',
@@ -1203,5 +1232,19 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     guestExitBtn: 'गेस्ट मोड से बाहर निकलें',
     guestAccountLabel: 'गेस्ट सेशन (सिर्फ़ लोकल)',
     guestImportedNotice: 'गेस्ट मोड के नियम आपके अकाउंट में सफलतापूर्वक इम्पोर्ट हो गए।',
+
+    addAiInRuleLabel: 'इस नियम में AI जोड़ें (Add AI in this rule)',
+    addAiInRuleHint: 'जब यह खास नियम मैच हो तब Gemini AI से जवाब भेजें (AI सेटिंग्स की आपकी API Key उपयोग होगी)।',
+    aiPromptLabel: 'कस्टम AI निर्देश / सिस्टम प्रॉम्प्ट (वैकल्पिक)',
+    aiPromptPlaceholder: 'जैसे: स्टोर असिस्टेंट की तरह विनम्र जवाब दें। डिलीवरी में 2–3 दिन लगते हैं, जवाब 2 लाइन में रखें।',
+    aiRuleBadge: 'AI नियम',
+    aiSettingsBtn: 'AI API Key व सेटिंग्स',
+    aiKeyReadyBadge: 'Key सेव है',
+    aiKeyMissingHint: 'अभी Gemini API Key सेव नहीं है। अपनी Key जोड़ने के लिए "AI API Key व सेटिंग्स" खोलें।',
+    aiFallbackReplyLabel: 'फ़ॉलबैक रिप्लाई मैसेज (AI चालू होने पर वैकल्पिक)',
+    aiFallbackReplyPlaceholder: 'AI उपलब्ध न होने या Key गलत होने पर भेजा जाने वाला वैकल्पिक मैसेज।',
+    editAiPromptBtn: 'AI प्रॉम्प्ट',
+    saveAiPromptBtn: 'प्रॉम्प्ट सेव करें',
+    aiErrorBannerTitle: 'AI ऑटो-रिप्लाई सूचना',
   },
 };

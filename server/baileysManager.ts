@@ -7,6 +7,7 @@ import makeWASocket, {
   fetchLatestWaWebVersion,
   jidNormalizedUser,
   type proto,
+  type WAMessage,
   type WASocket,
 } from '@whiskeysockets/baileys';
 import {
@@ -34,6 +35,7 @@ import {
   type TargetEntry,
 } from '../src/shared/validation.ts';
 import { generateAiAutoReply } from './aiReply.ts';
+import { formatFriendlyError } from '../src/shared/errorMessages.ts';
 import {
   deleteSupabaseSession,
   listConnectedSessionUsers,
@@ -83,6 +85,7 @@ interface UserRuntimeState {
   pairingCode: string;
   lastConnectedAtIso: string;
   lastError: string;
+  lastAiError: string;
   reconnectAttempts: number;
   isDisconnecting: boolean;
   isFinalizingLink: boolean;
@@ -102,8 +105,6 @@ interface UserRuntimeState {
   groupAdminCache: Map<string, { announce: boolean; userIsAdmin: boolean; fetchedAt: number }>;
   contactNameCache: Map<string, string>;
   lastReplyByChat: Map<string, number>;
-  cachedVersion?: [number, number, number];
-  cachedVersionAt?: number;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -115,60 +116,111 @@ function randomTypingDelayMs(): number {
   return TYPING_DELAY_MIN_MS + Math.floor(Math.random() * (span + 1));
 }
 
-function extractMessageText(message?: proto.IMessage | null): string {
-  if (!message) return '';
-  if (typeof message.conversation === 'string') return message.conversation;
-  if (message.extendedTextMessage?.text) return message.extendedTextMessage.text;
-  if (message.imageMessage?.caption) return message.imageMessage.caption;
-  if (message.videoMessage?.caption) return message.videoMessage.caption;
-  if (message.documentMessage?.caption) return message.documentMessage.caption;
-  if (message.buttonsResponseMessage?.selectedDisplayText) {
-    return message.buttonsResponseMessage.selectedDisplayText;
+function randomForwardDelayMs(): number {
+  return 1000 + Math.floor(Math.random() * 1001);
+}
+
+/**
+ * Unwraps nested Baileys message containers (ephemeral, viewOnce, viewOnceV2,
+ * documentWithCaption, editedMessage) so text & media extraction works reliably.
+ */
+function unwrapMessage(message?: proto.IMessage | null, depth = 0): proto.IMessage | null | undefined {
+  if (!message || depth > 6) return message;
+  if (message.ephemeralMessage?.message) {
+    return unwrapMessage(message.ephemeralMessage.message, depth + 1);
   }
-  if (message.listResponseMessage?.title) {
-    return message.listResponseMessage.title;
+  if (message.viewOnceMessage?.message) {
+    return unwrapMessage(message.viewOnceMessage.message, depth + 1);
+  }
+  if (message.viewOnceMessageV2?.message) {
+    return unwrapMessage(message.viewOnceMessageV2.message, depth + 1);
+  }
+  if (message.viewOnceMessageV2Extension?.message) {
+    return unwrapMessage(message.viewOnceMessageV2Extension.message, depth + 1);
+  }
+  if (message.documentWithCaptionMessage?.message) {
+    return unwrapMessage(message.documentWithCaptionMessage.message, depth + 1);
+  }
+  if (message.editedMessage?.message) {
+    return unwrapMessage(message.editedMessage.message, depth + 1);
+  }
+  if (message.protocolMessage?.editedMessage) {
+    return unwrapMessage(message.protocolMessage.editedMessage, depth + 1);
+  }
+  return message;
+}
+
+function extractMessageText(message?: proto.IMessage | null): string {
+  const inner = unwrapMessage(message);
+  if (!inner) return '';
+  if (typeof inner.conversation === 'string') return inner.conversation;
+  if (inner.extendedTextMessage?.text) return inner.extendedTextMessage.text;
+  if (inner.imageMessage?.caption) return inner.imageMessage.caption;
+  if (inner.videoMessage?.caption) return inner.videoMessage.caption;
+  if (inner.documentMessage?.caption) return inner.documentMessage.caption;
+  if (inner.buttonsResponseMessage?.selectedDisplayText) {
+    return inner.buttonsResponseMessage.selectedDisplayText;
+  }
+  if (inner.listResponseMessage?.title) {
+    return inner.listResponseMessage.title;
   }
   return '';
 }
 
+function hasForwardableContent(message?: proto.IMessage | null): boolean {
+  const inner = unwrapMessage(message);
+  if (!inner) return false;
+  return Boolean(
+    (typeof inner.conversation === 'string' && inner.conversation.trim()) ||
+      inner.extendedTextMessage?.text ||
+      inner.imageMessage ||
+      inner.videoMessage ||
+      inner.documentMessage ||
+      inner.audioMessage ||
+      inner.stickerMessage ||
+      inner.contactMessage ||
+      inner.contactsArrayMessage ||
+      inner.locationMessage ||
+      inner.liveLocationMessage,
+  );
+}
+
 function extractMessageSnippet(message?: proto.IMessage | null): string {
-  const text = extractMessageText(message).trim();
+  const inner = unwrapMessage(message);
+  const text = extractMessageText(inner).trim();
   if (text) return text.replace(/\s+/g, ' ').slice(0, 120);
-  if (!message) return '';
-  if (message.imageMessage) return '[Image]';
-  if (message.videoMessage) return '[Video]';
-  if (message.documentMessage) return `[Document] ${message.documentMessage.fileName || ''}`.trim().slice(0, 120);
-  if (message.audioMessage) return message.audioMessage.ptt ? '[Voice note]' : '[Audio]';
-  if (message.stickerMessage) return '[Sticker]';
-  if (message.contactMessage) return '[Contact]';
-  if (message.locationMessage) return '[Location]';
+  if (!inner) return '';
+  if (inner.imageMessage) return '[Image]';
+  if (inner.videoMessage) return '[Video]';
+  if (inner.documentMessage) return `[Document] ${inner.documentMessage.fileName || ''}`.trim().slice(0, 120);
+  if (inner.audioMessage) return inner.audioMessage.ptt ? '[Voice note]' : '[Audio]';
+  if (inner.stickerMessage) return '[Sticker]';
+  if (inner.contactMessage || inner.contactsArrayMessage) return '[Contact]';
+  if (inner.locationMessage || inner.liveLocationMessage) return '[Location]';
   return '';
 }
 
 function formatDisconnectReason(statusCode?: number, fallback?: string): string {
   switch (statusCode) {
     case DisconnectReason.loggedOut:
-      return 'WhatsApp logged out this device (401). Please generate a new pairing code.';
+    case 401:
     case DisconnectReason.badSession:
-      return 'Corrupted WhatsApp session (500). Session cleared—please request a new code.';
-    case DisconnectReason.timedOut:
-      return 'Connection timed out (408). Enter the pairing code within 60 seconds and try again.';
-    case DisconnectReason.connectionClosed:
-      return 'WhatsApp closed the connection (428). Tap Get Pairing Code to try again.';
-    case DisconnectReason.connectionLost:
-      return 'Connection to WhatsApp was lost (408). Reconnecting...';
-    case DisconnectReason.connectionReplaced:
-      return 'This WhatsApp session is active on another server or instance (440). Auto-reconnect is paused to avoid disconnect loops—keep only one instance connected or link again here.';
     case DisconnectReason.multideviceMismatch:
-      return 'Multi-device mismatch (411). Please clear session and re-link.';
+      return 'WhatsApp session expired or logged out from your phone. Please link again.';
+    case DisconnectReason.timedOut:
+      return 'Pairing code expired. Please generate a new code and enter it within 60 seconds.';
+    case DisconnectReason.connectionClosed:
+      return 'WhatsApp connection closed temporarily. Reconnecting...';
+    case DisconnectReason.connectionLost:
+      return 'Connection to WhatsApp was lost. Reconnecting...';
+    case DisconnectReason.connectionReplaced:
+      return 'This WhatsApp number is active in another session. Disconnect the other session and try again.';
     case DisconnectReason.unavailableService:
-      return 'WhatsApp service is temporarily unavailable (503). Retry in a few seconds.';
+      return 'WhatsApp service is temporarily unavailable. Please try again in a few seconds.';
     case DisconnectReason.forbidden:
-      return 'WhatsApp temporarily rejected this link request (403). Wait 1-2 minutes and try again.';
+      return 'WhatsApp temporarily rejected this request. Please wait 1–2 minutes and try again.';
     default:
-      return fallback
-        ? `WhatsApp connection closed${statusCode ? ` (${statusCode})` : ''}: ${fallback}`
-        : `WhatsApp connection closed${statusCode ? ` (${statusCode})` : ''}. Request a new pairing code.`;
+      return formatFriendlyError(fallback || `WhatsApp connection closed (${statusCode ?? 'unknown'})`, 'en');
   }
 }
 
@@ -183,6 +235,7 @@ function createInitialState(uid: string): UserRuntimeState {
     pairingCode: '',
     lastConnectedAtIso: '',
     lastError: '',
+    lastAiError: '',
     reconnectAttempts: 0,
     isDisconnecting: false,
     isFinalizingLink: false,
@@ -470,24 +523,17 @@ class BaileysManager {
     }
   }
 
-  private async getWaVersion(state: UserRuntimeState): Promise<[number, number, number]> {
-    // Refresh cached version every 6 hours so WA Web protocol stays current
-    if (state.cachedVersion && state.cachedVersionAt && Date.now() - state.cachedVersionAt < 6 * 3600_000) {
-      return state.cachedVersion;
-    }
+  private async getWaVersion(): Promise<[number, number, number] | undefined> {
     try {
-      const { version } = await fetchLatestWaWebVersion();
-      state.cachedVersion = version;
-      state.cachedVersionAt = Date.now();
+      const { version } = await fetchLatestBaileysVersion();
       return version;
     } catch {
       try {
-        const { version } = await fetchLatestBaileysVersion();
-        state.cachedVersion = version;
-        state.cachedVersionAt = Date.now();
+        const { version } = await fetchLatestWaWebVersion();
         return version;
       } catch {
-        return [2, 3000, 1060825044];
+        // Let Baileys use its built-in default version if upstream lookup fails
+        return undefined;
       }
     }
   }
@@ -591,7 +637,7 @@ class BaileysManager {
       throw new Error(state.lastError);
     }
 
-    const version = await this.getWaVersion(state);
+    const version = await this.getWaVersion();
 
     // Another call superseded this socket creation while awaiting version/auth state
     if (state.socketGen !== gen) {
@@ -613,7 +659,7 @@ class BaileysManager {
       const timer = setTimeout(() => {
         if (!readySettled) {
           readySettled = true;
-          reject(new Error('Timed out connecting to WhatsApp servers. Please retry.'));
+          reject(new Error('Pairing code expired. Please generate a new code and enter it within 60 seconds.'));
         }
       }, 20_000);
 
@@ -635,7 +681,7 @@ class BaileysManager {
     });
 
     const sock = makeWASocket({
-      version,
+      ...(version ? { version } : {}),
       logger: silentLogger,
       browser: Browsers.macOS('Chrome'),
       auth: authState,
@@ -720,8 +766,14 @@ class BaileysManager {
         const isConnectionReplaced = statusCode === DisconnectReason.connectionReplaced;
         const isLoggedOut =
           statusCode === DisconnectReason.loggedOut ||
+          statusCode === 401 ||
           statusCode === DisconnectReason.badSession ||
           statusCode === DisconnectReason.multideviceMismatch;
+        const isPairingExpired =
+          statusCode === DisconnectReason.timedOut &&
+          !authState.creds.registered &&
+          Boolean(state.pairingCode) &&
+          !state.isFinalizingLink;
 
         console.log(
           `[Baileys:${uid}] Connection closed (code=${statusCode ?? 'unknown'}, finalizing=${state.isFinalizingLink}, reason=${reasonText})`,
@@ -745,14 +797,13 @@ class BaileysManager {
           this.pushEvent(state, 'session', 'WhatsApp requested quick restart to finish linking...');
           state.reconnectTimer = setTimeout(() => {
             if (state.isDisconnecting || state.socketGen !== gen) return;
-            void flushCreds().then(() =>
-              this.createSocket(uid, { phoneDigits: options.phoneDigits }),
-            ).catch((reconnectErr: unknown) => {
-              state.status = 'disconnected';
-              state.isFinalizingLink = false;
-              state.lastError =
-                reconnectErr instanceof Error ? reconnectErr.message : 'Failed to finish linking.';
-            });
+            void flushCreds()
+              .then(() => this.createSocket(uid, { phoneDigits: options.phoneDigits }))
+              .catch((reconnectErr: unknown) => {
+                state.status = 'disconnected';
+                state.isFinalizingLink = false;
+                state.lastError = formatFriendlyError(reconnectErr, 'en');
+              });
           }, 250);
           return;
         }
@@ -774,10 +825,25 @@ class BaileysManager {
         }
 
         if (isLoggedOut) {
-          const isStreamConflict = /conflict/i.test(reasonText);
-          const msg = isStreamConflict
-            ? `This WhatsApp number (${state.phoneNumber || 'linked device'}) conflicted with another active session or account. Keep only one account linked to this number, then reconnect if needed.`
-            : formatDisconnectReason(statusCode, reasonText);
+          const msg = 'WhatsApp session expired or logged out from your phone. Please link again.';
+          this.clearReconnectTimer(state);
+          state.status = 'disconnected';
+          state.phoneNumber = '';
+          state.pairingCode = '';
+          state.isFinalizingLink = false;
+          state.reconnectAttempts = 0;
+          state.sock = null;
+          state.lastError = msg;
+          void deleteSupabaseSession(uid).catch(() => {
+            // Best-effort cleanup so user can immediately link a fresh number
+          });
+          this.pushEvent(state, 'session', msg);
+          rejectReady?.(new Error(msg));
+          return;
+        }
+
+        if (isPairingExpired) {
+          const msg = 'Pairing code expired. Please generate a new code and enter it within 60 seconds.';
           this.clearReconnectTimer(state);
           state.status = 'disconnected';
           state.pairingCode = '';
@@ -793,29 +859,33 @@ class BaileysManager {
           return;
         }
 
-        // If a pairing code was already shown and the socket closed before finishing, retry gently
-        if (state.reconnectAttempts < 4) {
+        // Auto-reconnect with exponential backoff for temporary network drops (408, 428, 503, etc.)
+        const maxAttempts = 5;
+        if (state.reconnectAttempts < maxAttempts) {
           state.reconnectAttempts += 1;
           state.status = 'connecting';
-          const delayMs = state.isFinalizingLink ? 600 : 1800 * state.reconnectAttempts;
+          const delayMs = state.isFinalizingLink
+            ? 600
+            : Math.min(30_000, 1500 * Math.pow(2, state.reconnectAttempts - 1));
           this.pushEvent(
             state,
             'session',
-            `Connection interrupted (${statusCode ?? 'network'}). Reconnecting (${state.reconnectAttempts}/4)...`,
+            `Connection interrupted (${statusCode ?? 'network'}). Reconnecting (${state.reconnectAttempts}/${maxAttempts})...`,
           );
           state.reconnectTimer = setTimeout(() => {
             if (state.isDisconnecting || state.socketGen !== gen) return;
-            void flushCreds().then(() =>
-              this.createSocket(uid, {
-                phoneDigits: options.phoneDigits,
-                waitForPairingReady: Boolean(state.pairingCode && !authState.creds.registered),
-              }),
-            ).catch((reconnectErr: unknown) => {
-              state.status = 'disconnected';
-              state.isFinalizingLink = false;
-              state.lastError =
-                reconnectErr instanceof Error ? reconnectErr.message : 'Reconnection failed.';
-            });
+            void flushCreds()
+              .then(() =>
+                this.createSocket(uid, {
+                  phoneDigits: options.phoneDigits,
+                  waitForPairingReady: Boolean(state.pairingCode && !authState.creds.registered),
+                }),
+              )
+              .catch((reconnectErr: unknown) => {
+                state.status = 'disconnected';
+                state.isFinalizingLink = false;
+                state.lastError = formatFriendlyError(reconnectErr, 'en');
+              });
           }, delayMs);
         } else {
           const msg = formatDisconnectReason(statusCode, reasonText);
@@ -934,7 +1004,7 @@ class BaileysManager {
 
   private async sendEmojiReactionWithDelay(
     state: UserRuntimeState,
-    jid: string,
+    remoteJid: string,
     msgKey: proto.IMessageKey,
     emoji: string,
   ): Promise<void> {
@@ -942,19 +1012,30 @@ class BaileysManager {
       throw new Error('WhatsApp is not connected.');
     }
     if (!this.canSendAutomatedMessage(state)) {
-      throw new Error(`Anti-ban rate limit reached (${RATE_LIMIT_PER_MINUTE} messages/minute).`);
+      throw new Error('Too many requests. Pausing briefly to keep your account safe.');
     }
 
     const safeEmoji = emoji.trim().slice(0, VALIDATION_LIMITS.EMOJI_MAX) || '👍';
-    await sleep(randomTypingDelayMs());
-    await state.sock.sendMessage(jid, {
+    const reactionKey: proto.IMessageKey = {
+      remoteJid: msgKey.remoteJid || remoteJid,
+      fromMe: Boolean(msgKey.fromMe),
+      id: msgKey.id,
+      ...(msgKey.participant ? { participant: msgKey.participant } : {}),
+    };
+    const targetJid = reactionKey.remoteJid || remoteJid;
+
+    await sleep(randomForwardDelayMs());
+    const sent = await state.sock.sendMessage(targetJid, {
       react: {
         text: safeEmoji,
-        key: msgKey,
+        key: reactionKey,
       },
     });
+    if (sent?.key?.id) {
+      this.rememberMessageId(state, sent.key.id);
+    }
     this.recordAutomatedSend(state);
-    state.lastReplyByChat.set(jid, Date.now());
+    state.lastReplyByChat.set(remoteJid, Date.now());
   }
 
   private matchesSenderMember(
@@ -1016,14 +1097,25 @@ class BaileysManager {
     state: UserRuntimeState,
     msg: proto.IWebMessageInfo,
   ): Promise<void> {
-    if (!msg.key || msg.key.fromMe) return;
+    if (!msg.key || msg.key.fromMe === true) return;
+    if (msg.broadcast === true) return;
     const rawJid = msg.key.remoteJid;
     const messageId = msg.key.id;
-    if (!rawJid || !messageId || rawJid === 'status@broadcast' || rawJid.endsWith('@newsletter')) return;
+    if (
+      !rawJid ||
+      !messageId ||
+      rawJid === 'status@broadcast' ||
+      rawJid.endsWith('@newsletter') ||
+      rawJid.includes('@broadcast')
+    ) {
+      return;
+    }
     if (state.seenMessageIds.has(messageId)) return;
     this.rememberMessageId(state, messageId);
 
-    const text = extractMessageText(msg.message).trim();
+    const unwrapped = unwrapMessage(msg.message);
+    const text = extractMessageText(unwrapped).trim();
+    const forwardable = hasForwardableContent(unwrapped);
 
     const keyWithAlt = msg.key as { remoteJidAlt?: string };
     const candidateJid =
@@ -1059,7 +1151,6 @@ class BaileysManager {
     const lastReplyAt = state.lastReplyByChat.get(normalizedRemote) || 0;
     const isCoolingDown = cooldownMs > 0 && Date.now() - lastReplyAt < cooldownMs;
 
-    let handledByRule = false;
     let groupWriteChecked = false;
     let canSendText = true;
 
@@ -1080,13 +1171,14 @@ class BaileysManager {
       for (const { rule } of prioritizedRules) {
         const actionType = rule.actionType || 'reply';
 
-        // Action: Auto-React to ANY message (works in both normal chats and Admin-Only groups!)
+        // Action: Auto-React (works independently even when replyMessage or incoming text is empty,
+        // and preserves exact msg.key including participant for groups!)
         if (actionType === 'react') {
           const emoji = (rule.reactionEmoji || '👍').trim().slice(0, VALIDATION_LIMITS.EMOJI_MAX) || '👍';
           try {
-            await this.sendEmojiReactionWithDelay(state, normalizedRemote, msg.key, emoji);
+            // Send to exact msg.key.remoteJid so WhatsApp matches group/LID message keys reliably
+            await this.sendEmojiReactionWithDelay(state, rawJid, msg.key, emoji);
             state.replyDeltas.set(rule.id, (state.replyDeltas.get(rule.id) || 0) + 1);
-            handledByRule = true;
             this.pushEvent(
               state,
               'auto_reply',
@@ -1096,13 +1188,13 @@ class BaileysManager {
             this.pushEvent(
               state,
               'rate_limit',
-              err instanceof Error ? err.message : 'Auto-reaction skipped.',
+              formatFriendlyError(err, 'en', 'Auto-reaction skipped.'),
             );
           }
           break;
         }
 
-        // Action: Keyword Match Text Reply (requires text & writable chat)
+        // Action: Keyword Match Text Reply / Per-Rule AI Reply (requires text & writable chat)
         if (!text) continue;
         if (!matchesAutoReplyRule(text, rule.keyword, rule.matchType)) continue;
 
@@ -1112,7 +1204,50 @@ class BaileysManager {
           continue;
         }
 
-        handledByRule = true;
+        // Per-rule Gemini AI Auto-Reply (only triggers when THIS matched rule has useAi enabled)
+        if (rule.useAi) {
+          if (!this.canSendAutomatedMessage(state)) {
+            this.pushEvent(
+              state,
+              'rate_limit',
+              'Too many requests. Pausing briefly to keep your account safe.',
+            );
+            break;
+          }
+          try {
+            const aiReply = await generateAiAutoReply({
+              apiKey: settings.aiApiKey,
+              knowledgeBase: settings.aiKnowledgeBase,
+              customPrompt: rule.aiPrompt,
+              tone: settings.aiTone,
+              incomingMessage: text,
+            });
+            const finalText = aiReply || rule.replyMessage.trim();
+            if (finalText) {
+              await this.sendWithHumanPresence(state, normalizedRemote, finalText);
+              state.lastReplyByChat.set(normalizedRemote, Date.now());
+              state.lastAiError = '';
+              state.replyDeltas.set(rule.id, (state.replyDeltas.get(rule.id) || 0) + 1);
+              this.pushEvent(
+                state,
+                'auto_reply',
+                `Sent AI reply to ${normalizedRemote.split('@')[0]}.`,
+              );
+            }
+          } catch (err) {
+            const friendly = formatFriendlyError(
+              err,
+              'en',
+              'Your Gemini API key is invalid or quota exceeded. Please check your key in settings.',
+            );
+            state.lastAiError = friendly;
+            this.pushEvent(state, 'rate_limit', friendly);
+          }
+          break;
+        }
+
+        if (!rule.replyMessage.trim()) continue;
+
         try {
           await this.sendWithHumanPresence(state, normalizedRemote, rule.replyMessage);
           state.lastReplyByChat.set(normalizedRemote, Date.now());
@@ -1128,97 +1263,86 @@ class BaileysManager {
           this.pushEvent(
             state,
             'rate_limit',
-            err instanceof Error ? err.message : 'Auto-reply skipped.',
+            formatFriendlyError(err, 'en', 'Auto-reply skipped.'),
           );
         }
         break;
       }
-
-      // 1b. Optional BYOK Gemini AI Knowledge Base Auto-Reply (only if NO rule matched)
-      if (
-        !handledByRule &&
-        text &&
-        settings.aiEnabled &&
-        settings.aiApiKey.trim() &&
-        settings.aiKnowledgeBase.trim() &&
-        (!isGroup || (await ensureGroupWritePermission()))
-      ) {
-        if (!this.canSendAutomatedMessage(state)) {
-          this.pushEvent(
-            state,
-            'rate_limit',
-            `Rate limit reached (${RATE_LIMIT_PER_MINUTE}/min). AI reply skipped.`,
-          );
-        } else {
-          try {
-            const aiReply = await generateAiAutoReply({
-              apiKey: settings.aiApiKey,
-              knowledgeBase: settings.aiKnowledgeBase,
-              tone: settings.aiTone,
-              incomingMessage: text,
-            });
-            if (aiReply) {
-              await this.sendWithHumanPresence(state, normalizedRemote, aiReply);
-              state.lastReplyByChat.set(normalizedRemote, Date.now());
-              this.pushEvent(
-                state,
-                'auto_reply',
-                `Sent AI reply to ${normalizedRemote.split('@')[0]}.`,
-              );
-            }
-          } catch (err) {
-            const errMsg = err instanceof Error ? err.message : 'AI reply failed.';
-            this.pushEvent(
-              state,
-              'rate_limit',
-              errMsg.includes('API_KEY') || errMsg.includes('400') || errMsg.includes('403')
-                ? 'AI Auto-Reply paused: check your Gemini API key.'
-                : 'AI Auto-Reply temporarily unavailable.',
-            );
-          }
-        }
-      }
     }
 
-    if (!text) return;
+    if (!forwardable || !state.sock || state.status !== 'connected') return;
 
-    // 2. Auto-Forwarding rules (independent of Auto-Reply targeting)
+    // 2. Auto-Forwarding rules (handles text, images, videos, documents, ephemeral, viewOnce wrappers)
     for (const rule of state.autoForwards) {
       if (!rule.enabled) continue;
       const source = normalizeJid(rule.sourceJid);
       if (normalizedRemote !== source) continue;
-      if (!matchesForwardRule(text, rule.filterMode, rule.filterKeywords)) continue;
+
+      const filterMode = rule.filterMode || 'all';
+      if (filterMode === 'all') {
+        if (!forwardable) continue;
+      } else {
+        if (!text || !matchesForwardRule(text, filterMode, rule.filterKeywords)) continue;
+      }
 
       const targets = resolveForwardTargets(rule).filter((entry) => entry.jid !== source);
       if (targets.length === 0) continue;
 
       const label = rule.sourceLabel?.trim() || source.split('@')[0];
-      const forwardedText = `Forwarded from ${label}:\n${text}`.slice(
-        0,
-        VALIDATION_LIMITS.MESSAGE_MAX,
-      );
+      const fallbackText = text
+        ? `Forwarded from ${label}:\n${text}`.slice(0, VALIDATION_LIMITS.MESSAGE_MAX)
+        : '';
 
       for (const dest of targets) {
         if (!this.canSendAutomatedMessage(state)) {
           this.pushEvent(
             state,
             'rate_limit',
-            `Rate limit reached (${RATE_LIMIT_PER_MINUTE}/min). Remaining forwards held for anti-ban safety.`,
+            'Too many requests. Pausing briefly to keep your account safe.',
           );
           break;
         }
         try {
-          await this.sendWithHumanPresence(state, dest.jid, forwardedText);
-          state.forwardDeltas.set(rule.id, (state.forwardDeltas.get(rule.id) || 0) + 1);
-          this.pushEvent(
-            state,
-            'auto_forward',
-            `Forwarded message from ${label} to ${dest.label || dest.jid.split('@')[0]}.`,
-          );
+          // Small 1–2 second delay between each forwarded target for safety
+          await sleep(randomForwardDelayMs());
+          let sent: WAMessage | undefined;
+          const forwardableMsg: WAMessage = {
+            ...msg,
+            key: msg.key,
+          };
+          try {
+            sent = await state.sock.sendMessage(dest.jid, { forward: forwardableMsg });
+          } catch {
+            // Fallback 1: forward unwrapped message payload (helps ephemeral/viewOnce/docWithCaption wrappers)
+            try {
+              if (unwrapped) {
+                sent = await state.sock.sendMessage(dest.jid, {
+                  forward: { key: msg.key, message: unwrapped },
+                });
+              }
+            } catch {
+              // Fallback 2: send plain text copy when native forward is unsupported by WA
+              if (fallbackText) {
+                sent = await state.sock.sendMessage(dest.jid, { text: fallbackText });
+              }
+            }
+          }
+          if (sent?.key?.id) {
+            this.rememberMessageId(state, sent.key.id);
+          }
+          if (sent) {
+            this.recordAutomatedSend(state);
+            state.forwardDeltas.set(rule.id, (state.forwardDeltas.get(rule.id) || 0) + 1);
+            this.pushEvent(
+              state,
+              'auto_forward',
+              `Forwarded message from ${label} to ${dest.label || dest.jid.split('@')[0]}.`,
+            );
+          }
         } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Auto-forward skipped.';
-          this.pushEvent(state, 'rate_limit', msg);
-          if (msg.toLowerCase().includes('rate limit')) {
+          const msgText = formatFriendlyError(err, 'en', 'Auto-forward skipped.');
+          this.pushEvent(state, 'rate_limit', msgText);
+          if (msgText.toLowerCase().includes('too many requests')) {
             break;
           }
         }
@@ -1383,12 +1507,11 @@ class BaileysManager {
         status: state.status,
       };
     } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : '';
-      const friendly = rawMsg.includes('rate-overlimit')
-        ? 'WhatsApp rate-limited pairing code requests for this number. Wait 5–10 minutes and retry.'
-        : rawMsg.includes('bad-request')
-          ? 'WhatsApp rejected the phone number format. Use digits with country code (e.g. +919876543210).'
-          : rawMsg || 'Could not request pairing code from WhatsApp. Check the phone number and retry.';
+      const friendly = formatFriendlyError(
+        err,
+        'en',
+        'Could not request pairing code from WhatsApp. Please try again.',
+      );
       state.status = 'disconnected';
       state.pairingCode = '';
       state.isFinalizingLink = false;
@@ -1461,6 +1584,9 @@ class BaileysManager {
     state.autoReplies = payload.autoReplies;
     state.autoForwards = payload.autoForwards;
     if (payload.autoReplySettings) {
+      if (payload.autoReplySettings.aiApiKey !== state.autoReplySettings.aiApiKey) {
+        state.lastAiError = '';
+      }
       state.autoReplySettings = payload.autoReplySettings;
     }
   }
@@ -1471,6 +1597,7 @@ class BaileysManager {
       outcomeIds?: string[];
       replyIds?: string[];
       forwardIds?: string[];
+      clearAiError?: boolean;
     },
   ): void {
     const state = this.getOrCreateState(uid);
@@ -1483,6 +1610,9 @@ class BaileysManager {
     }
     for (const id of ack.forwardIds || []) {
       state.forwardDeltas.delete(id);
+    }
+    if (ack.clearAiError) {
+      state.lastAiError = '';
     }
   }
 
@@ -1569,6 +1699,7 @@ class BaileysManager {
     replyDeltas: Array<{ id: string; count: number }>;
     forwardDeltas: Array<{ id: string; count: number }>;
     recentEvents: ActivityEvent[];
+    lastAiError: string;
   } {
     const state = this.getOrCreateState(uid);
     return {
@@ -1577,6 +1708,7 @@ class BaileysManager {
       replyDeltas: Array.from(state.replyDeltas.entries()).map(([id, count]) => ({ id, count })),
       forwardDeltas: Array.from(state.forwardDeltas.entries()).map(([id, count]) => ({ id, count })),
       recentEvents: state.recentEvents.slice(0, 12),
+      lastAiError: state.lastAiError,
     };
   }
 

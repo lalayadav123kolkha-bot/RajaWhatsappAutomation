@@ -23,6 +23,10 @@ import {
 import { auth, googleProvider } from '../firebase';
 import type { ThemeMode } from '../hooks/useTheme';
 import type { Language, Translations } from '../i18n/translations';
+import { formatFriendlyError } from '../shared/errorMessages';
+import { AdSlot } from './AdSlot';
+import { ConversionSection } from './ConversionSection';
+import { SiteFooter } from './SiteFooter';
 
 interface AuthScreenProps {
   theme: ThemeMode;
@@ -68,12 +72,7 @@ export function AuthScreen({
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      if (msg.includes('popup-closed-by-user')) {
-        setError('Sign-in popup was closed before completing.');
-      } else {
-        setError(msg);
-      }
+      setError(formatFriendlyError(err, lang));
     } finally {
       setLoading(false);
     }
@@ -98,23 +97,15 @@ export function AuthScreen({
         await signInWithEmailAndPassword(auth, email.trim(), password);
       }
     } catch (err) {
-      const raw = err instanceof Error ? err.message : 'Authentication failed.';
-      if (raw.includes('operation-not-allowed')) {
-        setError('Email/Password sign-in is currently unavailable. Please continue with Google.');
-      } else if (raw.includes('invalid-credential') || raw.includes('wrong-password')) {
-        setError('Incorrect email or password.');
-      } else if (raw.includes('email-already-in-use')) {
-        setError('An account with this email already exists. Try signing in instead.');
-      } else {
-        setError(raw);
-      }
+      setError(formatFriendlyError(err, lang));
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="min-h-screen bg-[#f6f7f9] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-[#f6f7f9] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 flex flex-col">
+      <div className="min-h-[88vh] flex flex-col lg:flex-row">
       {/* Editorial overview side */}
       <section
         id="features"
@@ -424,6 +415,17 @@ export function AuthScreen({
 
         <div className="hidden lg:block" />
       </main>
+      </div>
+
+      {/* Below-the-fold Ads, How It Works, FAQ Accordion & Share CTA */}
+      <div className="w-full max-w-4xl mx-auto px-4 py-10 sm:px-6 space-y-10">
+        <AdSlot placement="top" lang={lang} />
+        <ConversionSection lang={lang} />
+        <AdSlot placement="bottom" lang={lang} />
+      </div>
+
+      {/* Legal Policy Footer & Modals */}
+      <SiteFooter lang={lang} />
 
       {/* Email/Password Login Help Modal */}
       {helpOpen && (

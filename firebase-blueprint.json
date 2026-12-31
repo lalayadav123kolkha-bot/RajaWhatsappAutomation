@@ -176,6 +176,15 @@
           "maxLength": 16,
           "description": "Reaction emoji sent when actionType is react."
         },
+        "useAi": {
+          "type": "boolean",
+          "description": "Whether Gemini AI generates replies for this specific rule."
+        },
+        "aiPrompt": {
+          "type": "string",
+          "maxLength": 1500,
+          "description": "Optional custom AI system prompt or instructions for this rule."
+        },
         "enabled": {
           "type": "boolean",
           "description": "Whether the rule is active."
@@ -357,7 +366,7 @@
         },
         "aiEnabled": {
           "type": "boolean",
-          "description": "Whether optional Gemini AI Knowledge Base fallback auto-reply is enabled."
+          "description": "Deprecated legacy global AI flag (AI is now controlled per rule via useAi)."
         },
         "aiApiKey": {
           "type": "string",
@@ -392,7 +401,6 @@
         "excludedList",
         "adminOnlyAutoReact",
         "reactionEmoji",
-        "aiEnabled",
         "aiApiKey",
         "aiKnowledgeBase",
         "aiTone",

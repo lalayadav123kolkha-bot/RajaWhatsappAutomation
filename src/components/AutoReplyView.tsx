@@ -15,7 +15,8 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { FeatureInfoButton } from './FeatureInfoButton';
-import type { Translations } from '../i18n/translations';
+import type { Language, Translations } from '../i18n/translations';
+import { formatFriendlyError } from '../shared/errorMessages';
 import {
   extractJidDigits,
   isGroupJid,
@@ -45,37 +46,45 @@ export interface CreateAutoReplyInput {
   targetMemberLabel: string;
   actionType: RuleActionType;
   reactionEmoji: string;
+  useAi: boolean;
+  aiPrompt: string;
 }
 
 interface AutoReplyViewProps {
   rules: AutoReplyRuleRecord[];
   settings: AutoReplySettingsRecord;
+  lang?: Language;
+  lastAiError?: string;
   t: Translations;
   onSaveSettings: (next: AutoReplySettingsRecord) => Promise<void>;
   onCreate: (input: CreateAutoReplyInput) => Promise<void>;
   onToggle: (id: string, enabled: boolean) => Promise<void>;
+  onUpdateAiConfig: (id: string, useAi: boolean, aiPrompt: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onDismissAiError?: () => void;
 }
 
 export function AutoReplyView({
   rules,
   settings,
+  lang = 'en',
+  lastAiError = '',
   t,
   onSaveSettings,
   onCreate,
   onToggle,
+  onUpdateAiConfig,
   onDelete,
+  onDismissAiError,
 }: AutoReplyViewProps) {
-  // Compact AI Smart Auto-Reply & Cooldown modal state
+  // Compact AI API Key & Cooldown modal state (per-rule AI toggles live inside each rule)
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [aiDraft, setAiDraft] = useState<{
-    aiEnabled: boolean;
     aiApiKey: string;
     aiKnowledgeBase: string;
     aiTone: AiReplyTone;
     cooldownSeconds: number;
   }>({
-    aiEnabled: settings.aiEnabled,
     aiApiKey: settings.aiApiKey,
     aiKnowledgeBase: settings.aiKnowledgeBase,
     aiTone: settings.aiTone,
@@ -84,6 +93,7 @@ export function AutoReplyView({
   const [savingAi, setSavingAi] = useState(false);
   const [aiError, setAiError] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
+  const hasGeminiKey = Boolean(settings.aiApiKey.trim());
 
   // Synced recent chats & groups + group participants
   const [recentChats, setRecentChats] = useState<RecentChatRecord[]>([]);
@@ -108,6 +118,12 @@ export function AutoReplyView({
   const [matchType, setMatchType] = useState<MatchType>('contains');
   const [replyMessage, setReplyMessage] = useState('');
   const [reactionEmoji, setReactionEmoji] = useState('👍');
+  const [useAi, setUseAi] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+
+  // Inline saved-rule AI prompt editor
+  const [editingAiRuleId, setEditingAiRuleId] = useState('');
+  const [editingAiPrompt, setEditingAiPrompt] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState('');
@@ -143,12 +159,12 @@ export function AutoReplyView({
       const { participants: loaded } = await api.getGroupParticipants(groupJid);
       setParticipants(loaded);
     } catch (err) {
-      setParticipantError(err instanceof Error ? err.message : 'Unable to load group members.');
+      setParticipantError(formatFriendlyError(err, lang));
       setParticipants([]);
     } finally {
       setLoadingParticipants(false);
     }
-  }, []);
+  }, [lang]);
 
   useEffect(() => {
     if (targetType === 'group_member' && isGroupJid(targetJid)) {
@@ -216,7 +232,6 @@ export function AutoReplyView({
 
   function handleOpenAiModal() {
     setAiDraft({
-      aiEnabled: settings.aiEnabled,
       aiApiKey: settings.aiApiKey,
       aiKnowledgeBase: settings.aiKnowledgeBase,
       aiTone: settings.aiTone,
@@ -240,7 +255,7 @@ export function AutoReplyView({
     try {
       const merged: AutoReplySettingsRecord = {
         ...settings,
-        aiEnabled: aiDraft.aiEnabled,
+        aiEnabled: false,
         aiApiKey: aiDraft.aiApiKey.trim().slice(0, VALIDATION_LIMITS.API_KEY_MAX),
         aiKnowledgeBase: aiDraft.aiKnowledgeBase
           .trim()
@@ -257,7 +272,7 @@ export function AutoReplyView({
       setAiModalOpen(false);
       setNotice(t.settingsSavedNotice);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Unable to save AI settings.');
+      setAiError(formatFriendlyError(err, lang));
     } finally {
       setSavingAi(false);
     }
@@ -326,6 +341,8 @@ export function AutoReplyView({
     let finalKeyword = '';
     let finalReplyMessage = '';
     let finalEmoji = '👍';
+    const finalUseAi = actionType === 'reply' ? useAi : false;
+    const finalAiPrompt = finalUseAi ? aiPrompt.trim().slice(0, VALIDATION_LIMITS.AI_PROMPT_MAX) : '';
 
     if (actionType === 'reply') {
       if (matchType === 'any') {
@@ -339,7 +356,11 @@ export function AutoReplyView({
         finalKeyword = words.join(', ').slice(0, VALIDATION_LIMITS.KEYWORD_MAX);
       }
       finalReplyMessage = replyMessage.trim();
-      if (!finalReplyMessage || finalReplyMessage.length > VALIDATION_LIMITS.MESSAGE_MAX) {
+      if (!finalUseAi && !finalReplyMessage) {
+        setError(`Reply must be between 1 and ${VALIDATION_LIMITS.MESSAGE_MAX} characters.`);
+        return;
+      }
+      if (finalReplyMessage.length > VALIDATION_LIMITS.MESSAGE_MAX) {
         setError(`Reply must be between 1 and ${VALIDATION_LIMITS.MESSAGE_MAX} characters.`);
         return;
       }
@@ -360,12 +381,16 @@ export function AutoReplyView({
         targetMemberLabel: finalMemberLabel,
         actionType,
         reactionEmoji: finalEmoji,
+        useAi: finalUseAi,
+        aiPrompt: finalAiPrompt,
       });
       setKeyword('');
       setReplyMessage('');
+      setUseAi(false);
+      setAiPrompt('');
       setNotice(t.replySaved);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save auto-reply rule.');
+      setError(formatFriendlyError(err, lang));
     } finally {
       setSubmitting(false);
     }
@@ -377,7 +402,42 @@ export function AutoReplyView({
     try {
       await onToggle(rule.id, !rule.enabled);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update rule.');
+      setError(formatFriendlyError(err, lang));
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function handleToggleRuleAi(rule: AutoReplyRuleRecord) {
+    setBusyId(rule.id);
+    setError('');
+    try {
+      const nextUseAi = !rule.useAi;
+      await onUpdateAiConfig(rule.id, nextUseAi, rule.aiPrompt || '');
+      if (nextUseAi && !hasGeminiKey) {
+        setNotice(t.aiKeyMissingHint);
+      }
+    } catch (err) {
+      setError(formatFriendlyError(err, lang));
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function handleSaveRuleAiPrompt(rule: AutoReplyRuleRecord) {
+    setBusyId(rule.id);
+    setError('');
+    try {
+      await onUpdateAiConfig(
+        rule.id,
+        Boolean(rule.useAi),
+        editingAiPrompt.trim().slice(0, VALIDATION_LIMITS.AI_PROMPT_MAX),
+      );
+      setEditingAiRuleId('');
+      setEditingAiPrompt('');
+      setNotice(t.settingsSavedNotice);
+    } catch (err) {
+      setError(formatFriendlyError(err, lang));
     } finally {
       setBusyId('');
     }
@@ -389,7 +449,7 @@ export function AutoReplyView({
     try {
       await onDelete(id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete rule.');
+      setError(formatFriendlyError(err, lang));
     } finally {
       setBusyId('');
     }
@@ -484,14 +544,37 @@ export function AutoReplyView({
         >
           <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>{t.addAiBtn}</span>
-          {settings.aiEnabled && (
+          {hasGeminiKey && (
             <span className="inline-flex items-center gap-1.5 pl-1.5 border-l border-slate-200 dark:border-slate-700 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
               <span className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)]" />
-              {t.aiActiveBadge}
+              {t.aiKeyReadyBadge}
             </span>
           )}
         </button>
       </div>
+
+      {lastAiError && (
+        <div
+          role="alert"
+          className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-xl px-4 py-3 text-sm text-amber-900 dark:text-amber-200 flex items-start justify-between gap-3"
+        >
+          <div className="space-y-0.5 min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+              {t.aiErrorBannerTitle}
+            </p>
+            <p className="leading-relaxed">{formatFriendlyError(lastAiError, lang)}</p>
+          </div>
+          {onDismissAiError && (
+            <button
+              type="button"
+              onClick={onDismissAiError}
+              className="text-xs font-medium underline shrink-0 cursor-pointer mt-0.5"
+            >
+              {t.dismiss}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Per-Rule Independent Auto-Reply Builder */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6">
@@ -967,13 +1050,85 @@ export function AutoReplyView({
                   </div>
                 )}
 
+                {/* Per-Rule AI Toggle & Optional Custom Prompt */}
+                <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {t.addAiInRuleLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                        {t.addAiInRuleHint}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={useAi}
+                      aria-label={t.addAiInRuleLabel}
+                      onClick={() => setUseAi((prev) => !prev)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer mt-0.5 ${
+                        useAi ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                          useAi ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {useAi && (
+                    <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                      {!hasGeminiKey && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-lg px-3 py-2">
+                          <span>{t.aiKeyMissingHint}</span>
+                          <button
+                            type="button"
+                            onClick={handleOpenAiModal}
+                            className="font-semibold underline whitespace-nowrap cursor-pointer"
+                          >
+                            {t.aiSettingsBtn}
+                          </button>
+                        </div>
+                      )}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <label
+                            htmlFor="rule-ai-prompt"
+                            className="font-medium text-slate-700 dark:text-slate-300"
+                          >
+                            {t.aiPromptLabel}
+                          </label>
+                          <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                            {aiPrompt.length} / {VALIDATION_LIMITS.AI_PROMPT_MAX}
+                          </span>
+                        </div>
+                        <textarea
+                          id="rule-ai-prompt"
+                          rows={2}
+                          maxLength={VALIDATION_LIMITS.AI_PROMPT_MAX}
+                          value={aiPrompt}
+                          onChange={(e) => setAiPrompt(e.target.value)}
+                          placeholder={t.aiPromptPlaceholder}
+                          className="w-full px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none resize-y"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-sm">
                     <label
                       htmlFor="reply-body"
                       className="font-medium text-slate-700 dark:text-slate-300"
                     >
-                      {t.replyMsgLabel}
+                      {useAi ? t.aiFallbackReplyLabel : t.replyMsgLabel}
                     </label>
                     <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                       {replyMessage.length} / {VALIDATION_LIMITS.MESSAGE_MAX}
@@ -981,12 +1136,12 @@ export function AutoReplyView({
                   </div>
                   <textarea
                     id="reply-body"
-                    required
+                    required={!useAi}
                     rows={3}
                     maxLength={VALIDATION_LIMITS.MESSAGE_MAX}
                     value={replyMessage}
                     onChange={(e) => setReplyMessage(e.target.value)}
-                    placeholder={t.replyPlaceholder}
+                    placeholder={useAi ? t.aiFallbackReplyPlaceholder : t.replyPlaceholder}
                     className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 dark:focus:border-emerald-500 outline-none resize-y"
                   />
                 </div>
@@ -1092,83 +1247,171 @@ export function AutoReplyView({
               return (
                 <article
                   key={rule.id}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-3 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
                 >
-                  <div className="space-y-2 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {renderRuleTargetBadge(rule)}
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium">
-                        {isReact
-                          ? `${t.badgeReact} ${rule.reactionEmoji || '👍'}`
-                          : rule.matchType === 'any'
-                            ? t.badgeAllMessageReply
-                            : t.badgeKeywordReply}
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                        {rule.triggerCount} {t.sentSuffix}
-                      </span>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-2 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {renderRuleTargetBadge(rule)}
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium">
+                          {isReact
+                            ? `${t.badgeReact} ${rule.reactionEmoji || '👍'}`
+                            : rule.matchType === 'any'
+                              ? t.badgeAllMessageReply
+                              : t.badgeKeywordReply}
+                        </span>
+                        {!isReact && rule.useAi && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60 text-xs font-medium">
+                            <Sparkles className="w-3 h-3 shrink-0" />
+                            {t.aiRuleBadge}
+                          </span>
+                        )}
+                        <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                          {rule.triggerCount} {t.sentSuffix}
+                        </span>
+                      </div>
+
+                      {isReact ? (
+                        <p className="text-sm text-slate-700 dark:text-slate-300">
+                          {t.badgeReact}{' '}
+                          <span className="text-base align-middle">{rule.reactionEmoji || '👍'}</span>{' '}
+                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                            — {rule.targetLabel || rule.targetJid || t.badgeAllChats}
+                          </span>
+                        </p>
+                      ) : (
+                        <div className="space-y-1">
+                          {rule.matchType === 'any' ? (
+                            <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+                              {t.matchAllMessages}
+                            </p>
+                          ) : (
+                            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono break-words">
+                              {words.length > 0 ? words.join(' / ') : rule.keyword}{' '}
+                              <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
+                                ({rule.matchType === 'exact' ? t.matchExact : t.matchContains})
+                              </span>
+                            </p>
+                          )}
+                          {rule.replyMessage ? (
+                            <p className="text-sm text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
+                              {rule.replyMessage}
+                            </p>
+                          ) : rule.useAi ? (
+                            <p className="text-xs text-emerald-700 dark:text-emerald-400 line-clamp-2 leading-relaxed">
+                              {rule.aiPrompt || t.addAiInRuleHint}
+                            </p>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
 
-                    {isReact ? (
-                      <p className="text-sm text-slate-700 dark:text-slate-300">
-                        {t.badgeReact}{' '}
-                        <span className="text-base align-middle">{rule.reactionEmoji || '👍'}</span>{' '}
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
-                          — {rule.targetLabel || rule.targetJid || t.badgeAllChats}
-                        </span>
-                      </p>
-                    ) : (
-                      <div className="space-y-1">
-                        {rule.matchType === 'any' ? (
-                          <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
-                            {t.matchAllMessages}
-                          </p>
-                        ) : (
-                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 font-mono break-words">
-                            {words.length > 0 ? words.join(' / ') : rule.keyword}{' '}
-                            <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
-                              ({rule.matchType === 'exact' ? t.matchExact : t.matchContains})
-                            </span>
-                          </p>
-                        )}
-                        <p className="text-sm text-slate-600 dark:text-slate-400 line-clamp-2 leading-relaxed">
-                          {rule.replyMessage}
-                        </p>
-                      </div>
-                    )}
+                    <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={rule.enabled}
+                        aria-label={`Toggle auto-reply rule`}
+                        disabled={busyId === rule.id}
+                        onClick={() => handleToggle(rule)}
+                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                          rule.enabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                            rule.enabled ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                      <span className="text-xs font-medium text-slate-600 dark:text-slate-400 w-9">
+                        {rule.enabled ? t.onLabel : t.offLabel}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busyId === rule.id}
+                        onClick={() => handleDelete(rule.id)}
+                        aria-label="Delete rule"
+                        className="p-2 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded-md transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0 self-end sm:self-center">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={rule.enabled}
-                      aria-label={`Toggle auto-reply rule`}
-                      disabled={busyId === rule.id}
-                      onClick={() => handleToggle(rule)}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
-                        rule.enabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                          rule.enabled ? 'translate-x-6' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400 w-9">
-                      {rule.enabled ? t.onLabel : t.offLabel}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={busyId === rule.id}
-                      onClick={() => handleDelete(rule.id)}
-                      aria-label="Delete rule"
-                      className="p-2 text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded-md transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+                  {!isReact && (
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                            {t.addAiInRuleLabel}
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={Boolean(rule.useAi)}
+                            aria-label={t.addAiInRuleLabel}
+                            disabled={busyId === rule.id}
+                            onClick={() => void handleToggleRuleAi(rule)}
+                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                              rule.useAi ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                                rule.useAi ? 'translate-x-4.5' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        {rule.useAi && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editingAiRuleId === rule.id) {
+                                setEditingAiRuleId('');
+                                setEditingAiPrompt('');
+                              } else {
+                                setEditingAiRuleId(rule.id);
+                                setEditingAiPrompt(rule.aiPrompt || '');
+                              }
+                            }}
+                            className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            {editingAiRuleId === rule.id ? t.cancel : t.editAiPromptBtn}
+                          </button>
+                        )}
+                      </div>
+
+                      {rule.useAi && editingAiRuleId === rule.id && (
+                        <div className="space-y-2 pt-1">
+                          <textarea
+                            rows={2}
+                            maxLength={VALIDATION_LIMITS.AI_PROMPT_MAX}
+                            value={editingAiPrompt}
+                            onChange={(e) => setEditingAiPrompt(e.target.value)}
+                            placeholder={t.aiPromptPlaceholder}
+                            className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-600 outline-none resize-y"
+                          />
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                              {editingAiPrompt.length} / {VALIDATION_LIMITS.AI_PROMPT_MAX}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busyId === rule.id}
+                              onClick={() => void handleSaveRuleAiPrompt(rule)}
+                              className="min-h-[32px] px-3 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 text-white text-xs font-medium cursor-pointer disabled:opacity-60"
+                            >
+                              {busyId === rule.id ? t.savingBtn : t.saveAiPromptBtn}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -1214,32 +1457,6 @@ export function AutoReplyView({
             </div>
 
             <form onSubmit={handleSaveAiSettings} className="p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-100 dark:border-slate-800">
-                <div className="space-y-0.5">
-                  <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                    {t.aiEnableLabel}
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {aiDraft.aiEnabled ? t.aiActiveBadge : t.offLabel}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={aiDraft.aiEnabled}
-                  aria-label={t.aiEnableLabel}
-                  onClick={() => setAiDraft((prev) => ({ ...prev, aiEnabled: !prev.aiEnabled }))}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    aiDraft.aiEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      aiDraft.aiEnabled ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1352,7 +1569,7 @@ export function AutoReplyView({
                 />
               </div>
 
-              {aiDraft.aiEnabled && (!aiDraft.aiApiKey.trim() || !aiDraft.aiKnowledgeBase.trim()) && (
+              {!aiDraft.aiApiKey.trim() && (
                 <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-lg px-3 py-2">
                   {t.aiNeedsFieldsWarning}
                 </p>
