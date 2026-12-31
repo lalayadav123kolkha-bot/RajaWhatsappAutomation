@@ -1193,9 +1193,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f6f7f9] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 flex flex-col">
-      {/* Ultra-Clean Top Header Bar */}
-      <header className="h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 sticky top-0 z-30">
+    <div className="min-h-screen bg-[#f6f7f9] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 flex flex-col pb-24">
+      {/* Clean Non-Sticky Top Header Bar (kept free of controls so floating top ads never block clicks) */}
+      <header className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 relative">
         <div className="max-w-4xl h-full mx-auto flex items-center justify-between gap-3">
           <a
             href="/"
@@ -1203,43 +1203,6 @@ export default function App() {
           >
             RelayDesk
           </a>
-
-          <div className="flex items-center gap-2.5 shrink-0">
-            {/* Quick Language Switcher (EN / हिं) */}
-            <button
-              type="button"
-              onClick={toggleLanguage}
-              aria-label={t.language}
-              title={lang === 'en' ? 'Switch to Hindi' : 'Switch to English'}
-              className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {t.langToggleShort}
-            </button>
-
-            {/* Small glowing green connected indicator dot */}
-            {isConnected && (
-              <button
-                type="button"
-                onClick={() => setMenuOpen(true)}
-                aria-label={`${t.statusConnected}${session.phoneNumber ? ` ${session.phoneNumber}` : ''}`}
-                title={session.phoneNumber ? `${t.statusConnected} · ${session.phoneNumber}` : t.statusConnected}
-                className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-              >
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]" />
-              </button>
-            )}
-
-            {/* Slide-Out Menu Bar (Hamburger Drawer) Trigger */}
-            <button
-              type="button"
-              onClick={() => setMenuOpen(true)}
-              aria-label={t.openMenu}
-              title={t.openMenu}
-              className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-          </div>
         </div>
       </header>
 
@@ -1472,9 +1435,73 @@ export default function App() {
       </main>
 
       {/* Bottom Responsive Ad Slot */}
-      <div className="w-full max-w-4xl mx-auto px-4 pb-8 sm:px-6">
+      <div className="w-full max-w-4xl mx-auto px-4 pb-6 sm:px-6">
         <AdSlot placement="bottom" lang={lang} />
       </div>
+
+      {/* Fixed Bottom Control Bar (always clickable, clear of sticky top ads) */}
+      <nav
+        aria-label={lang === 'en' ? 'Quick controls' : 'क्विक कंट्रोल'}
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-t border-slate-200 dark:border-slate-800 px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(15,23,42,0.06)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.35)]"
+      >
+        <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
+          {/* Connection status trigger */}
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label={
+              isConnected
+                ? `${t.statusConnected}${session.phoneNumber ? ` ${session.phoneNumber}` : ''}`
+                : session.status === 'connecting'
+                  ? t.statusConnecting
+                  : t.statusDisconnected
+            }
+            className="min-h-[42px] px-3 rounded-xl flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer min-w-0"
+          >
+            <span
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                isConnected
+                  ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]'
+                  : session.status === 'connecting'
+                    ? 'bg-amber-500 animate-pulse'
+                    : 'bg-slate-400 dark:bg-slate-500'
+              }`}
+            />
+            <span className="truncate">
+              {isConnected
+                ? t.statusConnected
+                : session.status === 'connecting'
+                  ? t.statusConnecting
+                  : t.statusDisconnected}
+            </span>
+          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Quick Language Switcher (EN / हिं) */}
+            <button
+              type="button"
+              onClick={toggleLanguage}
+              aria-label={t.language}
+              title={lang === 'en' ? 'Switch to Hindi' : 'Switch to English'}
+              className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {t.langToggleShort}
+            </button>
+
+            {/* Slide-Out Menu Bar (Hamburger Drawer) Trigger */}
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label={t.openMenu}
+              title={t.openMenu}
+              className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white flex items-center gap-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Menu className="w-4 h-4 shrink-0" />
+              <span>{lang === 'en' ? 'Menu' : 'मेनू'}</span>
+            </button>
+          </div>
+        </div>
+      </nav>
 
       {/* Slide-out Hamburger Menu Drawer */}
       <MenuDrawer

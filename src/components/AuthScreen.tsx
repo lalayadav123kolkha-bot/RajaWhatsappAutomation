@@ -104,7 +104,7 @@ export function AuthScreen({
   }
 
   return (
-    <div className="min-h-screen bg-[#f6f7f9] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#f6f7f9] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 flex flex-col pb-24">
       <div className="min-h-[88vh] flex flex-col lg:flex-row">
       {/* Editorial overview side */}
       <section
@@ -127,25 +127,6 @@ export function AuthScreen({
               Sign in
             </a>
           </nav>
-          <div className="flex lg:hidden items-center gap-2">
-            <button
-              type="button"
-              onClick={onToggleLanguage}
-              aria-label={t.language}
-              title={lang === 'en' ? 'Switch to Hindi' : 'Switch to English'}
-              className="min-h-[38px] px-3 rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 text-xs font-semibold transition-colors cursor-pointer"
-            >
-              {t.langToggleShort}
-            </button>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-          </div>
         </header>
 
         <div className="my-10 lg:my-0 max-w-xl space-y-7">
@@ -206,28 +187,8 @@ export function AuthScreen({
       {/* Right sign-in panel */}
       <main
         id="sign-in"
-        className="flex-1 flex flex-col justify-between px-6 py-8 sm:px-10 lg:px-12"
+        className="flex-1 flex flex-col justify-center px-6 py-8 sm:px-10 lg:px-12"
       >
-        <div className="hidden lg:flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onToggleLanguage}
-            aria-label={t.language}
-            title={lang === 'en' ? 'Switch to Hindi' : 'Switch to English'}
-            className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold transition-colors cursor-pointer"
-          >
-            {t.langToggleShort}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-        </div>
-
         <div className="w-full max-w-md mx-auto my-auto space-y-6 py-6">
           <div className="space-y-1.5">
             <h2 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
@@ -426,6 +387,41 @@ export function AuthScreen({
 
       {/* Legal Policy Footer & Modals */}
       <SiteFooter lang={lang} />
+
+      {/* Fixed Bottom Control Bar (always clickable, clear of sticky top ads) */}
+      <nav
+        aria-label={lang === 'en' ? 'Display controls' : 'डिस्प्ले कंट्रोल'}
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-t border-slate-200 dark:border-slate-800 px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-[0_-4px_20px_rgba(15,23,42,0.06)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.35)]"
+      >
+        <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
+          <a
+            href="#sign-in"
+            className="min-h-[42px] px-2 flex items-center text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
+          >
+            RelayDesk
+          </a>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleLanguage}
+              aria-label={t.language}
+              title={lang === 'en' ? 'Switch to Hindi' : 'Switch to English'}
+              className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {t.langToggleShort}
+            </button>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="min-h-[42px] min-w-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </nav>
 
       {/* Email/Password Login Help Modal */}
       {helpOpen && (
