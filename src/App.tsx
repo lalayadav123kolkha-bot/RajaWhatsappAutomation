@@ -40,8 +40,7 @@ import { SchedulerView } from './components/SchedulerView';
 import { AutoReplyView, type CreateAutoReplyInput } from './components/AutoReplyView';
 import { AutoForwardView } from './components/AutoForwardView';
 import { AdSlot } from './components/AdSlot';
-import { ConversionSection } from './components/ConversionSection';
-import { SiteFooter } from './components/SiteFooter';
+import { InfoPolicyModal, type InfoModalKey } from './components/SiteFooter';
 import {
   clearGuestWorkspace,
   hasGuestItems,
@@ -101,6 +100,7 @@ export default function App() {
   const [verificationSent, setVerificationSent] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [infoModal, setInfoModal] = useState<InfoModalKey | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [isGuestMode, setIsGuestMode] = useState(() => isGuestSessionActive());
   const [guestPairingModalOpen, setGuestPairingModalOpen] = useState(false);
@@ -1469,18 +1469,12 @@ export default function App() {
             )}
           </>
         )}
-
-        {/* User Conversion Section: 3-Step Guide, Share on WhatsApp, FAQ Accordion */}
-        <ConversionSection lang={lang} className="pt-6 border-t border-slate-200 dark:border-slate-800" />
       </main>
 
-      {/* Bottom Responsive Ad Slot (above footer) */}
-      <div className="w-full max-w-4xl mx-auto px-4 pb-6 sm:px-6">
+      {/* Bottom Responsive Ad Slot */}
+      <div className="w-full max-w-4xl mx-auto px-4 pb-8 sm:px-6">
         <AdSlot placement="bottom" lang={lang} />
       </div>
-
-      {/* Legal Policy Footer & Modals */}
-      <SiteFooter lang={lang} />
 
       {/* Slide-out Hamburger Menu Drawer */}
       <MenuDrawer
@@ -1499,6 +1493,7 @@ export default function App() {
           setMenuOpen(false);
           setHelpOpen(true);
         }}
+        onOpenInfo={(key) => setInfoModal(key)}
         onSignIn={() => setGuestPairingModalOpen(true)}
         onConnectOtherNumber={handleConnectOtherNumber}
         onDisconnectAndDelete={handleDisconnectAndDelete}
@@ -1545,6 +1540,14 @@ export default function App() {
         open={helpOpen}
         t={t}
         onClose={() => setHelpOpen(false)}
+      />
+
+      {/* Side-Menu About Us & Legal Policies Modal */}
+      <InfoPolicyModal
+        activeKey={infoModal}
+        lang={lang}
+        onSelectKey={setInfoModal}
+        onClose={() => setInfoModal(null)}
       />
     </div>
   );

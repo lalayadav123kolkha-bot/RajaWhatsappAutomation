@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { ConversionSection } from './ConversionSection';
 import type { Language } from '../i18n/translations';
 
-type LegalModalKey = 'privacy' | 'terms' | 'disclaimer' | 'contact';
+export type LegalModalKey = 'privacy' | 'terms' | 'disclaimer' | 'contact';
+export type InfoModalKey = 'about' | LegalModalKey;
 
 interface SiteFooterProps {
   lang: Language;
@@ -16,8 +18,20 @@ interface PolicyDoc {
   paragraphs: string[];
 }
 
-const POLICIES: Record<Language, { labels: Record<LegalModalKey, string>; docs: Record<LegalModalKey, PolicyDoc>; close: string; copyright: string }> = {
+export const POLICIES: Record<
+  Language,
+  {
+    aboutLabel: string;
+    aboutTitle: string;
+    labels: Record<LegalModalKey, string>;
+    docs: Record<LegalModalKey, PolicyDoc>;
+    close: string;
+    copyright: string;
+  }
+> = {
   en: {
+    aboutLabel: 'About Us',
+    aboutTitle: 'About Us — RelayDesk',
     labels: {
       privacy: 'Privacy Policy',
       terms: 'Terms of Use',
@@ -62,6 +76,8 @@ const POLICIES: Record<Language, { labels: Record<LegalModalKey, string>; docs: 
     },
   },
   hi: {
+    aboutLabel: 'About Us (हमारे बारे में)',
+    aboutTitle: 'About Us — RelayDesk',
     labels: {
       privacy: 'Privacy Policy',
       terms: 'Terms of Use',
@@ -107,20 +123,136 @@ const POLICIES: Record<Language, { labels: Record<LegalModalKey, string>; docs: 
   },
 };
 
-export function SiteFooter({ lang, className = '' }: SiteFooterProps) {
-  const [activeModal, setActiveModal] = useState<LegalModalKey | null>(null);
+interface InfoPolicyModalProps {
+  activeKey: InfoModalKey | null;
+  lang: Language;
+  onSelectKey?: (key: InfoModalKey) => void;
+  onClose: () => void;
+}
+
+export function InfoPolicyModal({
+  activeKey,
+  lang,
+  onSelectKey,
+  onClose,
+}: InfoPolicyModalProps) {
   const pack = POLICIES[lang];
 
   useEffect(() => {
-    if (!activeModal) return;
+    if (!activeKey) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActiveModal(null);
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeModal]);
+  }, [activeKey, onClose]);
 
-  const activeDoc = activeModal ? pack.docs[activeModal] : null;
+  if (!activeKey) return null;
+
+  const isAbout = activeKey === 'about';
+  const activeDoc = isAbout ? null : pack.docs[activeKey];
+  const policyKeys: LegalModalKey[] = ['privacy', 'terms', 'disclaimer', 'contact'];
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="policy-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className={`w-full ${
+          isAbout ? 'max-w-3xl' : 'max-w-lg'
+        } max-h-[88vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 sticky top-0 bg-white dark:bg-slate-900 z-10">
+          <h3
+            id="policy-modal-title"
+            className="text-base font-semibold text-slate-900 dark:text-slate-100"
+          >
+            {isAbout ? pack.aboutTitle : activeDoc?.title}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={pack.close}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 sm:p-6">
+          {isAbout ? (
+            <div className="space-y-6">
+              <ConversionSection lang={lang} />
+              {onSelectKey && (
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+                  <span>{pack.copyright}</span>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    {policyKeys.map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => onSelectKey(key)}
+                        className="hover:text-emerald-700 dark:hover:text-emerald-400 font-medium underline-offset-2 hover:underline cursor-pointer"
+                      >
+                        {pack.labels[key]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {activeDoc?.paragraphs.map((p, idx) => (
+                <p key={idx}>{p}</p>
+              ))}
+              {activeKey === 'contact' && (
+                <div className="pt-1">
+                  <a
+                    href={`mailto:${CONTACT_EMAIL}?subject=RelayDesk%20Support`}
+                    className="inline-flex items-center px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 text-white text-xs font-medium transition-colors"
+                  >
+                    {CONTACT_EMAIL}
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          {!isAbout && onSelectKey ? (
+            <button
+              type="button"
+              onClick={() => onSelectKey('about')}
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+            >
+              ← {pack.aboutLabel}
+            </button>
+          ) : (
+            <span />
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[38px] px-4 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-medium transition-colors cursor-pointer"
+          >
+            {pack.close}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SiteFooter({ lang, className = '' }: SiteFooterProps) {
+  const [activeModal, setActiveModal] = useState<InfoModalKey | null>(null);
+  const pack = POLICIES[lang];
   const keys: LegalModalKey[] = ['privacy', 'terms', 'disclaimer', 'contact'];
 
   return (
@@ -130,7 +262,17 @@ export function SiteFooter({ lang, className = '' }: SiteFooterProps) {
       >
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
           <p className="text-center sm:text-left">{pack.copyright}</p>
-          <nav aria-label="Legal and support links" className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+          <nav
+            aria-label="Legal and support links"
+            className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveModal('about')}
+              className="hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {pack.aboutLabel}
+            </button>
             {keys.map((key) => (
               <button
                 key={key}
@@ -145,61 +287,12 @@ export function SiteFooter({ lang, className = '' }: SiteFooterProps) {
         </div>
       </footer>
 
-      {activeModal && activeDoc && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="policy-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
-          onClick={() => setActiveModal(null)}
-        >
-          <div
-            className="w-full max-w-lg max-h-[85vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 sticky top-0 bg-white dark:bg-slate-900">
-              <h3
-                id="policy-modal-title"
-                className="text-base font-semibold text-slate-900 dark:text-slate-100"
-              >
-                {activeDoc.title}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                aria-label={pack.close}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-5 sm:p-6 space-y-3.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              {activeDoc.paragraphs.map((p, idx) => (
-                <p key={idx}>{p}</p>
-              ))}
-              {activeModal === 'contact' && (
-                <div className="pt-1">
-                  <a
-                    href={`mailto:${CONTACT_EMAIL}?subject=RelayDesk%20Support`}
-                    className="inline-flex items-center px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 text-white text-xs font-medium transition-colors"
-                  >
-                    {CONTACT_EMAIL}
-                  </a>
-                </div>
-              )}
-            </div>
-            <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="min-h-[38px] px-4 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-medium transition-colors cursor-pointer"
-              >
-                {pack.close}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <InfoPolicyModal
+        activeKey={activeModal}
+        lang={lang}
+        onSelectKey={setActiveModal}
+        onClose={() => setActiveModal(null)}
+      />
     </>
   );
 }

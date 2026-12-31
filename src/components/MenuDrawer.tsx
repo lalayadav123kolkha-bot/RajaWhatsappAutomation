@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   HelpCircle,
+  Info,
   Languages,
   LogOut,
   Moon,
@@ -12,6 +13,7 @@ import {
 import type { SessionSnapshot } from '../shared/validation';
 import type { ThemeMode } from '../hooks/useTheme';
 import type { Language, Translations } from '../i18n/translations';
+import { POLICIES, type InfoModalKey, type LegalModalKey } from './SiteFooter';
 
 interface MenuDrawerProps {
   open: boolean;
@@ -26,6 +28,7 @@ interface MenuDrawerProps {
   onToggleTheme: () => void;
   onSelectLanguage: (lang: Language) => void;
   onOpenHelp: () => void;
+  onOpenInfo?: (key: InfoModalKey) => void;
   onSignIn?: () => void;
   onConnectOtherNumber: () => Promise<void>;
   onDisconnectAndDelete: () => Promise<void>;
@@ -45,6 +48,7 @@ export function MenuDrawer({
   onToggleTheme,
   onSelectLanguage,
   onOpenHelp,
+  onOpenInfo,
   onSignIn,
   onConnectOtherNumber,
   onDisconnectAndDelete,
@@ -297,6 +301,39 @@ export function MenuDrawer({
             <HelpCircle className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
             <span>{t.howToConnect}</span>
           </button>
+
+          {/* About Us & Legal Policies inside Side Menu */}
+          {onOpenInfo && (
+            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenInfo('about');
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl transition-colors flex items-center gap-3 cursor-pointer"
+              >
+                <Info className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <span>{POLICIES[lang].aboutLabel}</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-1.5 px-0.5">
+                {(['privacy', 'terms', 'disclaimer', 'contact'] as LegalModalKey[]).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenInfo(key);
+                    }}
+                    className="py-1.5 px-2 text-left text-xs text-slate-500 dark:text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors cursor-pointer truncate"
+                  >
+                    {POLICIES[lang].labels[key]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Drawer footer: Account & Logout / Guest Sign In */}
